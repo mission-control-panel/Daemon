@@ -9,7 +9,8 @@ import src.config as config_module
 
 @pytest.fixture(autouse=True)
 def reset_runtime_config():
-    original = config_module._RUNTIME_CONFIG.copy()
+    import copy as _copy
+    original = _copy.deepcopy(config_module._RUNTIME_CONFIG)
     yield
     config_module._RUNTIME_CONFIG.clear()
     config_module._RUNTIME_CONFIG.update(original)
@@ -34,13 +35,17 @@ def test_config_get_partial_missing_returns_default():
 
 def test_config_set_dot_path():
     config_module._RUNTIME_CONFIG = {"pet": {"chattiness": 5}}
-    config_module.config_set("pet.chattiness", 9)
+    # Patch save: config_set fires a real async save that would otherwise
+    # overwrite data/daemon_config.json with this test-sized dict.
+    with patch.object(config_module, "save_config", lambda cfg, path=None: None):
+        config_module.config_set("pet.chattiness", 9)
     assert config_module._RUNTIME_CONFIG["pet"]["chattiness"] == 9
 
 
 def test_config_set_creates_nested_keys():
     config_module._RUNTIME_CONFIG = {}
-    config_module.config_set("behavior.dnd_enabled", True)
+    with patch.object(config_module, "save_config", lambda cfg, path=None: None):
+        config_module.config_set("behavior.dnd_enabled", True)
     assert config_module._RUNTIME_CONFIG["behavior"]["dnd_enabled"] is True
 
 

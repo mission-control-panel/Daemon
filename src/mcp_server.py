@@ -335,6 +335,9 @@ def _create_fastmcp_app(server_thread):
     @app.tool()
     def query_semantic_memory(query: str, limit: int = 5) -> dict:
         """Search indexed memory and diary records by semantic similarity."""
+        allowed, err = _is_tool_allowed(server_thread, "query_semantic_memory")
+        if not allowed:
+            return {"error": err}
         retriever = getattr(server_thread, "_rag_retriever", None)
         if retriever is None:
             return {"error": "Semantic memory is not configured"}
@@ -760,6 +763,10 @@ def _handle_uia_get_window_tree(
     server_thread, window_handle: int | None, max_depth: int
 ) -> dict:
     """Handle the read-only UIA tree inspection tool."""
+    allowed, err = _is_tool_allowed(server_thread, "uia_get_window_tree")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+
     from src.system.uia_navigator import UIANavigator
 
     result = UIANavigator().dump_tree(window_handle, max_depth)
@@ -826,6 +833,9 @@ def _get_lsp_client(server_thread):
 
 
 def _handle_lsp_get_diagnostics(server_thread, path: str | None) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "lsp_get_diagnostics")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
     client = _get_lsp_client(server_thread)
     if client is None:
         return {"content": [{"type": "text", "text": json.dumps({"error": "LSP is not configured"})}]}
@@ -834,6 +844,9 @@ def _handle_lsp_get_diagnostics(server_thread, path: str | None) -> dict:
 
 
 def _handle_lsp_get_symbol_info(server_thread, path: str, line: int, column: int) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "lsp_get_symbol_info")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
     client = _get_lsp_client(server_thread)
     if client is None:
         return {"content": [{"type": "text", "text": json.dumps({"error": "LSP is not configured"})}]}

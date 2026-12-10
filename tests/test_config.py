@@ -64,6 +64,18 @@ def test_load_config_with_override(tmp_path):
         assert cfg["pet"]["id"] == "kenny"
 
 
+def test_features_roundtrip_through_flatten():
+    """Dialog feature toggles must survive flatten -> unflatten (were silently dropped)."""
+    nested = {"features": {
+        "pet_interaction": True, "memory_sync": False,
+        "code_intelligence": True, "desktop_interaction": False,
+    }}
+    flat = flatten_config(nested)
+    assert flat["feature_memory_sync"] is False
+    assert flat["feature_desktop_interaction"] is False
+    assert unflatten_config(flat)["features"] == nested["features"]
+
+
 def test_flatten_and_unflatten_config():
     nested = {
         "llm": {

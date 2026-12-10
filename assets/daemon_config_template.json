@@ -42,8 +42,6 @@
   },
   "features": {
     "pet_interaction": true,
-    "activity_tracking": true,
-    "autonomous_behavior": true,
     "memory_sync": true,
     "code_intelligence": true,
     "desktop_interaction": true

@@ -22,6 +22,22 @@ class TestMCPServerThreadStop(unittest.TestCase):
         self.assertIsNone(t._server)
 
 
+class TestFeatureGates(unittest.TestCase):
+    def test_feature_toggle_blocks_gated_tools(self):
+        from src.mcp_server import _is_tool_allowed
+        srv = unittest.mock.MagicMock()
+        srv._config = {}
+        srv._features = {"memory_sync": False, "code_intelligence": False, "desktop_interaction": False}
+        for tool, feat in [
+            ("query_semantic_memory", "memory_sync"),
+            ("lsp_get_diagnostics", "code_intelligence"),
+            ("uia_get_window_tree", "desktop_interaction"),
+        ]:
+            allowed, err = _is_tool_allowed(srv, tool)
+            self.assertFalse(allowed, tool)
+            self.assertIn(feat, err)
+
+
 class TestObservabilityRoutes(unittest.TestCase):
     def test_metrics_and_health_routes(self):
         from starlette.testclient import TestClient
