@@ -474,7 +474,7 @@ pytest               # Test runner
 py -m pytest tests/ -v
 ```
 
-905 passed, 2 skipped across 104 test files.
+909 passed, 2 skipped in 23.3s across 104 test files.
 
 ---
 

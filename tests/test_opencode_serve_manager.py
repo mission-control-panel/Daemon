@@ -119,6 +119,9 @@ def test_port_closed_spawns_opencode_serve(tmp_path):
     assert "serve" in cmd
     assert "--port" in cmd
     assert "4096" in cmd
+    # opencode v2 only accepts lowercase --log-level values; "DEBUG" made the
+    # child exit instantly with a usage error and the daemon never connected.
+    assert cmd[cmd.index("--log-level") + 1] == "debug"
     # stdout must be redirected so the child doesn't hold a handle
     assert "stdout" in kwargs
     assert "stderr" in kwargs

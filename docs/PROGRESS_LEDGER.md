@@ -68,6 +68,18 @@
 
 ---
 
+### Task 6: opencode v2 migration + local observability routes
+- **Plan doc**: none (directive-driven from user bug report 2026-12-11)
+- **Status**: complete (via PR squash merge, branch `task-6-opencode-v2-observability`)
+- **SDD ledger updated**: Yes
+- **Tests**: 909 passed, 2 skipped in 23.3s (gate: green + <50s)
+- **Commits**: PR squash merge (single commit on master)
+- **Rulings**:
+  - opencode v2 API only (`/api/*`, async prompt + wait + poll, Basic auth via pinned server password); v1 endpoints removed
+  - Observability is local-only on port 4097 (`/metrics`, `/health`); no external Prometheus/Grafana
+  - LangChain/LangGraph rejected: existing `src/llm` gateway/orchestrator/contracts already cover it, opencode is the agent harness
+  - `save_config` serialized (lock + snapshot) after a concurrent-save race truncated `daemon_config.json`
+
 ## Global Constraints (binding authority)
 
 - **Test Gate**: All tests must pass (`py -m pytest tests/ -v`) and complete in < 50 seconds

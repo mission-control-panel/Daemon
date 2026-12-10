@@ -3231,8 +3231,10 @@ class PetWindow(QWidget):
         opencode_server_url = cfg.get("llm", {}).get("server_url") or DEFAULT_SERVER_URL
         
         try:
+            from src.opencode_serve_manager import server_auth_headers
             _req.delete(
-                f"{opencode_server_url}/session/{self._opencode_session_id}",
+                f"{opencode_server_url}/api/session/{self._opencode_session_id}",
+                headers=server_auth_headers(),
                 timeout=5,
             )
             logger.info("Opencode API session closed: %s", self._opencode_session_id)

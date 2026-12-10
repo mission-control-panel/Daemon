@@ -117,19 +117,23 @@ class OpenCodeSessionManager:
 
     def _create(self) -> str | None:
         try:
-            response = requests.post(f"{self.server_url}/session", json={}, timeout=self.request_timeout)
+            from src.opencode_serve_manager import server_auth_headers
+            response = requests.post(f"{self.server_url}/api/session", json={}, headers=server_auth_headers(), timeout=self.request_timeout)
             if response.status_code >= 400:
                 return None
             data = response.json()
-            return data.get("id") or data.get("session_id")
+            inner = data.get("data") if isinstance(data, dict) else None
+            return (inner or {}).get("id") or data.get("id") or data.get("session_id")
         except Exception as exc:
             logger.warning("Reusable OpenCode session creation failed (%s)", type(exc).__name__)
             return None
 
     def _healthy_locked(self) -> bool:
         try:
+            from src.opencode_serve_manager import server_auth_headers
             response = requests.get(
-                f"{self.server_url}/session/{self._session_id}",
+                f"{self.server_url}/api/session/{self._session_id}",
+                headers=server_auth_headers(),
                 timeout=self.request_timeout,
             )
             return response.status_code < 400
@@ -144,7 +148,8 @@ class OpenCodeSessionManager:
         if not session_id:
             return
         try:
-            requests.delete(f"{self.server_url}/session/{session_id}", timeout=self.request_timeout)
+            from src.opencode_serve_manager import server_auth_headers
+            requests.delete(f"{self.server_url}/api/session/{session_id}", headers=server_auth_headers(), timeout=self.request_timeout)
         except Exception as exc:
             logger.debug("Reusable OpenCode session cleanup failed (%s)", type(exc).__name__)
 

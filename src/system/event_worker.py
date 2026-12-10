@@ -5,6 +5,7 @@ import logging
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from src.config import DEFAULT_SERVER_URL
+from src.opencode_serve_manager import server_auth_headers
 
 logger = logging.getLogger(__name__)
 
@@ -30,15 +31,18 @@ class EventStreamWorker(QThread):
         was_offline = False
         while self._running:
             try:
-                self._response = requests.get(f"{self.server_url}/event", stream=True, timeout=60)
+                self._response = requests.get(f"{self.server_url}/api/event", headers=server_auth_headers(), stream=True, timeout=60)
                 if self._response.status_code in (401, 403):
-                    logger.error(
-                        "EventStreamWorker auth failure (HTTP %d)",
-                        self._response.status_code,
+                    # Transient during boot: the worker starts before the daemon
+                    # spawns opencode serve (and its password), and a respawn
+                    # rotates the password. Retry with backoff like other
+                    # failures instead of disabling the stream forever.
+                    logger.warning(
+                        "EventStreamWorker auth failure (HTTP %d); retrying in %ds",
+                        self._response.status_code, backoff,
                     )
                     self.auth_failed.emit()
-                    self._running = False
-                    break
+                    raise requests.HTTPError(f"HTTP {self._response.status_code}")
                 self._response.raise_for_status()
                 if was_offline:
                     logger.info("EventStreamWorker connection recovered")

@@ -39,11 +39,19 @@ def test_streaming_404_preserves_non_streaming_response():
 
     def post(url, **kwargs):
         calls.append(url)
-        if url.endswith("/session"):
-            return _response(payload={"id": "s2"})
-        return _response(payload={"parts": [{"type": "text", "text": '[{"dialogue":"fallback"}]'}]})
+        if url.endswith("/api/session"):
+            return _response(payload={"data": {"id": "s2"}})
+        return _response(payload={"data": {"id": "m1", "type": "user"}})
 
-    with patch("src.llm.opencode_worker.requests.get", return_value=_response(status=404)), \
+    def get(url, **kwargs):
+        if "/api/event" in url:
+            return _response(status=404)
+        return _response(payload={"data": [
+            {"id": "m2", "type": "assistant", "time": {"created": 2, "completed": 3},
+             "content": [{"type": "text", "text": '[{"dialogue":"fallback"}]'}]},
+        ]})
+
+    with patch("src.llm.opencode_worker.requests.get", side_effect=get), \
          patch("src.llm.opencode_worker.requests.post", side_effect=post), \
          patch("src.llm.opencode_worker.requests.delete"), \
          patch.object(OpencodeWorker, "_parse_response", return_value=[{"dialogue": "fallback"}]):
@@ -53,7 +61,7 @@ def test_streaming_404_preserves_non_streaming_response():
         worker.run()
 
     assert items[0][0]["dialogue"] == "fallback"
-    assert any(url.endswith("/message") for url in calls)
+    assert any(url.endswith("/prompt") for url in calls)
 
 
 def test_abort_closes_stream_and_requests_session_abort():
@@ -67,4 +75,4 @@ def test_abort_closes_stream_and_requests_session_abort():
         worker.abort()
 
     response.close.assert_called_once()
-    assert any("/session/s3/abort" in call.args[0] for call in post.call_args_list)
+    assert any("/api/session/s3/interrupt" in call.args[0] for call in post.call_args_list)

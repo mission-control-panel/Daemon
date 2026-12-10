@@ -1,5 +1,35 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-11 — opencode v2 Migration + Local Observability (branch task-6-opencode-v2-observability)
+
+- **opencode serve never started**: spawn used `--log-level DEBUG`; v2.4.5 only accepts
+  lowercase. Fixed to `debug` (child exited instantly with usage error in
+  `%TEMP%\opencode-serve.log`).
+- **v1 API gone**: worker migrated to v2 — `POST /api/session`, async
+  `POST /api/session/{id}/prompt` + `/wait` + message polling (join all steps, accept
+  only when latest step completed and text stable), `DELETE /api/session/{id}`,
+  `/interrupt`, SSE at `/api/event`. v2 serve requires Basic auth: manager pins a
+  generated `OPENCODE_SERVER_PASSWORD` for the child and shares it via
+  `server_auth_headers()`; secret also mapped in config (`llm.server_password`).
+- **EventStreamWorker**: boot-race 401 (worker starts before serve/password exist) no
+  longer disables it permanently — retries with backoff, then recovers.
+- **Observability simple fix**: `/metrics` + `/health` custom routes on the existing
+  4097 FastMCP server (prometheus_client output already existed, just unexposed).
+  Boot log + context menu no longer advertise never-installed Grafana/Prometheus.
+- **Refill prompt**: `build_mixed_bag_prompt` now demands JSON-only output itself;
+  parser gained trailing-comma recovery + numbered-list fallback for weak free models.
+  Parse failures now log a raw preview.
+- **Config race**: concurrent `save_config` calls serialized with a lock + snapshot —
+  a race had truncated `data/daemon_config.json` to one section (restored from template).
+- LangChain/LangGraph evaluated: **not used** — `src/llm` already provides provider
+  gateway/orchestrator/contracts; opencode itself is the agent harness.
+- Verified live: serve binds 4096, `/health`+`/metrics` 200 on 4097, event stream
+  recovers, consecutive refills succeed (`Refill: added 5 items`). Suite: 909 passed, 2 skipped, ~23s.
+- Storage: everything local under `data/` (brain store is the single
+  `daemon_brain_{pet_id}.json` with facts+history+diary; braces are literal — path
+  templates are never formatted at the PetWindow call sites). Logs in `logs/`.
+  Details in PR body for task-6.
+
 ## 2026-12-11 — Firebase Removed: Fully Offline Memory/Brain (branch task-5-offline-no-firebase, PR #40)
 
 - User directive superseded the Google sign-in work below: memory + brain are local-only

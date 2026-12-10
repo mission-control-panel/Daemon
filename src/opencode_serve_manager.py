@@ -5,7 +5,9 @@ a separate `opencode serve` process bound to port 4096. The TUI does not serve â
 they are different processes. To make the API path "just work", the daemon
 auto-spawns the server on startup if the port is not already bound.
 """
+import base64
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -14,11 +16,30 @@ from typing import Optional
 from urllib.parse import urlparse
 import logging
 
-from src.config import DEFAULT_SERVER_URL
+from src.config import DEFAULT_SERVER_URL, session_set
 
 logger = logging.getLogger(__name__)
 
 _SERVE_PID: int | None = None
+_SERVE_PASSWORD: str | None = None
+
+
+def get_server_password() -> str:
+    """Password for the spawned `opencode serve` (v2 requires Basic auth).
+
+    Generated once per daemon run when the environment does not provide one,
+    so the daemon's own workers can authenticate to the child it spawned.
+    """
+    return _SERVE_PASSWORD or (os.environ.get("OPENCODE_SERVER_PASSWORD") or "").strip()
+
+
+def server_auth_headers() -> dict:
+    """Authorization header for opencode serve API calls ({} when unset)."""
+    password = get_server_password()
+    if not password:
+        return {}
+    token = base64.b64encode(f"opencode:{password}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
 
 # Win32 creation flags â€” must be set so the child is detached and has no console
 _DETACHED_PROCESS = 0x00000008
@@ -145,9 +166,15 @@ def ensure_opencode_serve_running(
         if api_key:
             env["OPENCODE_API_KEY"] = api_key
             env["GEMINI_API_KEY"] = api_key  # Some providers fallback to this
+        # v2 serve requires Basic auth; pin a password we also know so the
+        # daemon's workers can call /api/* instead of failing with 401.
+        global _SERVE_PASSWORD
+        _SERVE_PASSWORD = (env.get("OPENCODE_SERVER_PASSWORD") or "").strip() or secrets.token_urlsafe(24)
+        env["OPENCODE_SERVER_PASSWORD"] = _SERVE_PASSWORD
+        session_set("opencode_server_password", _SERVE_PASSWORD)
         log_file = open(spawn_log_path, "ab", buffering=0)
         proc = popen(
-            [bin_path, "serve", "--port", str(port), "--print-logs", "--log-level", "DEBUG"],
+            [bin_path, "serve", "--port", str(port), "--print-logs", "--log-level", "debug"],
             stdin=subprocess.DEVNULL,
             stdout=log_file,
             stderr=log_file,

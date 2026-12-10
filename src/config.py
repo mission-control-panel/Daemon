@@ -26,6 +26,7 @@ class MissingConfigurationError(Exception):
 # source; Windows Credential Manager is an optional local fallback.
 _SECRET_ENV_MAP = {
     ("llm", "api_key"): ("OPENCODE_API_KEY", "Daemon/OpenCodeApiKey"),
+    ("llm", "server_password"): ("OPENCODE_SERVER_PASSWORD", "Daemon/OpenCodeServerPassword"),
     ("llm", "zen_api_key"): ("OPENCODE_ZEN_API_KEY", "Daemon/OpenCodeZenApiKey"),
     ("ide_bridge", "token"): ("IDE_BRIDGE_TOKEN", "Daemon/IdeBridgeToken"),
 }
@@ -640,25 +641,36 @@ def session_get(key: str, default=None):
     return _SESSION.get(key, default)
 
 
+_SAVE_LOCK = threading.Lock()
+
+
 def save_config(cfg: dict, path=None) -> None:
-    """Write *cfg* to the JSON config file, creating parent dirs on demand."""
+    """Write *cfg* to the JSON config file, creating parent dirs on demand.
+
+    Serialized + snapshot-first: config_set saves run on background threads
+    and _RUNTIME_CONFIG is cleared/rebuilt at the end of each save; without
+    the lock a concurrent save could deep-copy the momentarily-empty runtime
+    dict and truncate the file to a single section.
+    """
     save_path = path or CONFIG_PATH
-    try:
-        if save_path == CONFIG_PATH:
-            for (section, key), (_, target) in _SECRET_ENV_MAP.items():
-                value = cfg.get(section, {}).get(key, "") if isinstance(cfg.get(section), dict) else ""
-                if value:
-                    _store_credential(target, str(value))
-        disk_cfg = _remove_file_secrets(copy.deepcopy(cfg))
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(save_path, "w", encoding="utf-8") as f:
-            json.dump(disk_cfg, f, indent=2, ensure_ascii=False)
-        if save_path == CONFIG_PATH:
-            _RUNTIME_CONFIG.clear()
-            _RUNTIME_CONFIG.update(copy.deepcopy(cfg))
-    except Exception as e:
-        logger.error("Failed to save config: %s", e)
-        raise
+    with _SAVE_LOCK:
+        snapshot = copy.deepcopy(cfg)
+        try:
+            if save_path == CONFIG_PATH:
+                for (section, key), (_, target) in _SECRET_ENV_MAP.items():
+                    value = snapshot.get(section, {}).get(key, "") if isinstance(snapshot.get(section), dict) else ""
+                    if value:
+                        _store_credential(target, str(value))
+            disk_cfg = _remove_file_secrets(snapshot)
+            save_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(save_path, "w", encoding="utf-8") as f:
+                json.dump(disk_cfg, f, indent=2, ensure_ascii=False)
+            if save_path == CONFIG_PATH:
+                _RUNTIME_CONFIG.clear()
+                _RUNTIME_CONFIG.update(copy.deepcopy(snapshot))
+        except Exception as e:
+            logger.error("Failed to save config: %s", e)
+            raise
 
 
 # Initialise cache at module import
