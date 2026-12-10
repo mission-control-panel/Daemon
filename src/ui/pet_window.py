@@ -117,7 +117,7 @@ class PetWindow(QWidget):
         QApplication.primaryScreen().geometryChanged.connect(self._on_screen_geometry_changed)
         QApplication.primaryScreen().availableGeometryChanged.connect(self._on_screen_geometry_changed)
 
-        from src.config import load_config, session_get
+        from src.config import load_config, session_get, DEFAULT_SERVER_URL
         self._config = load_config(validate=False)
         self._llm_provider = self._config.get("llm", {}).get("engine", "opencode")
         self._provider_gateway = ProviderGateway(preferred=self._llm_provider)
@@ -142,6 +142,7 @@ class PetWindow(QWidget):
 
         self._pet_scale = self._config.get("pet", {}).get("scale", 1.0)
         self._pet_opacity = self._config.get("pet", {}).get("opacity", 0.85)
+        self.setWindowOpacity(self._pet_opacity)
         self._pet_speed_multiplier = self._config.get("pet", {}).get("speed_multiplier", 1.0)
         self._chattiness = self._config.get("pet", {}).get("chattiness", 1.0)
 
@@ -232,12 +233,7 @@ class PetWindow(QWidget):
 
         self._event_worker = None
         if self._llm_provider == "opencode":
-            self._event_worker = EventStreamWorker()
-            self._event_worker.lsp_error_detected.connect(self._on_lsp_error_detected)
-            self._event_worker.lsp_error_cleared.connect(self._on_lsp_error_cleared)
-            self._event_worker.command_completed.connect(self._on_command_completed)
-            self._event_worker.file_edited.connect(self._on_file_edited)
-            self._event_worker.start()
+            self._start_event_worker()
 
         self._tts = TTSWorker(config=self._config)
         self._tts.start()
@@ -825,6 +821,10 @@ class PetWindow(QWidget):
             else:
                 self._fsm_bridge.emit_request(action, target_x, target_y)
         elif name == "send_system_toast":
+            allowed, error = _is_tool_allowed(self._mcp_server, "send_system_toast")
+            if not allowed:
+                logger.warning("Blocked Ollama toast: %s", error)
+                return
             title = args.get("title", "Daemon")
             message = args.get("message", "")
             self._fsm_bridge.emit_toast(title, message)
@@ -1169,6 +1169,35 @@ class PetWindow(QWidget):
             self.show()
             self.raise_()
 
+    def _start_event_worker(self) -> None:
+        try:
+            if self._event_worker is not None and self._event_worker.isRunning():
+                return
+        except RuntimeError:
+            pass  # previous C++ object deleted; recreate below
+        server_url = self._config.get("llm", {}).get("server_url") or DEFAULT_SERVER_URL
+        self._event_worker = EventStreamWorker(server_url=server_url.rstrip("/"))
+        self._event_worker.lsp_error_detected.connect(self._on_lsp_error_detected)
+        self._event_worker.lsp_error_cleared.connect(self._on_lsp_error_cleared)
+        self._event_worker.command_completed.connect(self._on_command_completed)
+        self._event_worker.file_edited.connect(self._on_file_edited)
+        self._event_worker.start()
+
+    def _stop_event_worker(self) -> None:
+        # Signal-only stop: this runs on the UI thread during Settings save,
+        # and worker.stop() waits unboundedly for the thread (backoff sleeps
+        # up to 15s). Flag + close the response; the thread exits on its own.
+        worker = getattr(self, "_event_worker", None)
+        if worker is None:
+            return
+        try:
+            worker._running = False
+            response = getattr(worker, "_response", None)
+            if response is not None:
+                response.close()
+        except RuntimeError:
+            pass
+
     def _open_settings(self) -> None:
         from .settings_dialog import SettingsDialog
         self._saved_scale = self._pet_scale
@@ -1193,12 +1222,12 @@ class PetWindow(QWidget):
         self._saved_features = {
             f"feature_{key}": self._config.get("features", {}).get(key, True)
             for key in (
-                "pet_interaction", "activity_tracking", "autonomous_behavior",
-                "memory_sync", "code_intelligence", "desktop_interaction",
+                "pet_interaction", "memory_sync", "code_intelligence", "desktop_interaction",
             )
         }
 
         dialog = SettingsDialog(
+            current_mode=self._mode_manager.current_mode().value,
             pet_scale=self._pet_scale,
             pet_opacity=self._pet_opacity,
             pet_speed=self._pet_speed_multiplier,
@@ -1228,7 +1257,7 @@ class PetWindow(QWidget):
         self._ground_y = self._compute_ground_y()
         self._pet_opacity = values.get("pet_opacity", self._pet_opacity)
         self._pet_speed_multiplier = values.get("pet_speed_multiplier", self._pet_speed_multiplier)
-        self.setWindowOpacity(1.0)
+        self.setWindowOpacity(self._pet_opacity)
         if self._tts:
             self._tts.set_enabled(values.get("tts_enabled", True))
             if "tts_rate" in values:
@@ -1239,23 +1268,17 @@ class PetWindow(QWidget):
                 self._tts.voice_id = values.get("tts_voice_id")
         if "chattiness" in values:
             self._chattiness = values["chattiness"]
+            behavior = getattr(self, "_behavior", None)
+            if behavior is not None and hasattr(behavior, "set_chattiness"):
+                behavior.set_chattiness(values["chattiness"])
 
     def _save_settings(self, values: dict) -> None:
         from src.config import MissingConfigurationError, save_config, unflatten_config
-        consent_keys = ("allow_intrusive_animations", "allow_audio_disruptions",
-                        "allow_browser_redirection", "allow_clipboard_hijacking",
-                        "allow_mouse_interference", "allow_window_management",
-                        "allow_keyboard_injection")
-        consent_state = {k: values.get(k, False) for k in consent_keys}
-        feature_keys = (
-            "feature_pet_interaction", "feature_activity_tracking",
-            "feature_autonomous_behavior", "feature_memory_sync",
-            "feature_code_intelligence", "feature_desktop_interaction",
-        )
-        feature_state = {k: values.get(k, True) for k in feature_keys}
-        logger.info("Capability settings updated by user (consents=%d, features=%d)",
-                    len(consent_state), len(feature_state))
-        
+        logger.info("Capability settings updated by user")
+        old_ollama_url = self._config.get("llm", {}).get("ollama_url", "")
+        old_ollama_model = self._config.get("llm", {}).get("ollama_model", "")
+        old_server_url = self._config.get("llm", {}).get("server_url", "")
+
         # Convert the flat UI dictionary back into the nested config structure
         nested_cfg = copy.deepcopy(self._config)
         for section, section_values in unflatten_config(values).items():
@@ -1277,13 +1300,45 @@ class PetWindow(QWidget):
             self._mcp_server._config = self._config.get("consent", {})
             self._mcp_server._features = self._config.get("features", {})
 
-        # Orchestrate the local Ollama lifecycle when the active brain changes.
+        # Mode tab: pet_mode lives in ModeManager (pet_mode.json), not daemon_config.
+        # Apply silently: the registered on_mode_changed callback performs a
+        # shutdown sequence, so Settings must not go through set_mode.
+        new_mode = values.get("pet_mode")
+        if new_mode and self._mode_manager.current_mode().value != new_mode:
+            from src.ui.mode_manager import PetMode
+            mode = PetMode(new_mode)
+            self._mode_manager.set_mode_silent(mode)
+            self._mode_manager.save()
+            if hasattr(self, "_behavior"):
+                self._behavior.set_coding_mode(mode == PetMode.CODING_ASSISTANT)
+            self._render_coding_mode = (mode == PetMode.CODING_ASSISTANT)
+
+        # Orchestrate provider lifecycle when the active brain changes.
         new_provider = values.get("LLM_PROVIDER", "opencode")
         if new_provider != self._llm_provider:
             if new_provider == "ollama":
                 self._ensure_ollama_manager()
+                self._stop_event_worker()
             else:
                 self._teardown_ollama_manager()
+                self._start_event_worker()
+        elif new_provider == "ollama" and (
+            values.get("OLLAMA_URL") != old_ollama_url
+            or values.get("OLLAMA_MODEL") != old_ollama_model
+        ):
+            # URL/model edited while Ollama stays active: recreate its manager.
+            self._teardown_ollama_manager()
+            self._ensure_ollama_manager()
+        if values.get("OPENCODE_SERVER_URL") != old_server_url and new_provider == "opencode":
+            # Event worker + interactive session manager hold the old URL.
+            self._stop_event_worker()
+            self._start_event_worker()
+            old_manager = getattr(self, "_interactive_session_manager", None)
+            if old_manager is not None:
+                old_manager.close()
+            self._interactive_session_manager = OpenCodeSessionManager(
+                values.get("OPENCODE_SERVER_URL") or DEFAULT_SERVER_URL
+            )
         self._llm_provider = new_provider
         if hasattr(self, "_provider_gateway"):
             self._provider_gateway.preferred = new_provider
@@ -1293,10 +1348,11 @@ class PetWindow(QWidget):
             "pet_scale": self._saved_scale,
             "pet_opacity": self._saved_opacity,
             "pet_speed_multiplier": self._saved_speed,
+            "tts_enabled": self._saved_tts,
             "tts_rate": self._saved_tts_rate,
             "tts_volume": self._saved_tts_volume,
+            "tts_voice_id": self._saved_tts_voice_id,
             "chattiness": self._saved_chattiness,
-            **self._saved_consent,
         })
 
     def _tick(self) -> None:

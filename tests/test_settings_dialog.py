@@ -87,10 +87,12 @@ class TestSettingsDialog:
     def test_feature_toggles_default_enabled_and_persist_values(self, app):
         dialog = SettingsDialog()
         assert all(dialog.get_values()[key] is True for key in (
-            "feature_pet_interaction", "feature_activity_tracking",
-            "feature_autonomous_behavior", "feature_memory_sync",
+            "feature_pet_interaction", "feature_memory_sync",
             "feature_code_intelligence", "feature_desktop_interaction",
         ))
+        # Removed dead toggles (no runtime consumer) must stay absent.
+        assert "feature_activity_tracking" not in dialog.get_values()
+        assert "feature_autonomous_behavior" not in dialog.get_values()
         dialog._feature_checkboxes["feature_code_intelligence"].setChecked(False)
         assert dialog.get_values()["feature_code_intelligence"] is False
         assert dialog._tabs.tabText(3) == "Capabilities"

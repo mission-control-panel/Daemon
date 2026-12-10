@@ -291,8 +291,7 @@ def main() -> None:
             logger.warning("Failed to install console control handler: %s", e)
 
     from src.opencode_serve_manager import ensure_opencode_serve_running, stop_opencode_serve
-    engine = cfg.get("llm", {}).get("engine", "opencode")
-    opencode_server_url = DEFAULT_SERVER_URL
+    opencode_server_url = cfg.get("llm", {}).get("server_url") or DEFAULT_SERVER_URL
     opencode_api_key = cfg.get("llm", {}).get("api_key", "")
     if not args.no_opencode and not config_needs_setup:
         # opencode serve is intentionally spawned AFTER the in-process MCP

@@ -80,6 +80,20 @@
   - LangChain/LangGraph rejected: existing `src/llm` gateway/orchestrator/contracts already cover it, opencode is the agent harness
   - `save_config` serialized (lock + snapshot) after a concurrent-save race truncated `daemon_config.json`
 
+### Task 7: Settings audit — fix broken wiring, remove dead toggles
+- **Plan doc**: none (directive-driven audit 2026-12-11; consumer map via subagent + manual trace)
+- **Status**: complete (via PR squash merge, branch `task-7-settings-audit-fixes`)
+- **SDD ledger updated**: Yes
+- **Tests**: 916 passed, 2 skipped in 27.5s (gate: green + <50s)
+- **Commits**: PR squash merge (single commit on master)
+- **Rulings**:
+  - Removed dead toggles `feature_activity_tracking` + `feature_autonomous_behavior` (no runtime consumer anywhere)
+  - `feature_*` save path repaired (NESTED_TO_FLAT mappings added); gates enforced in handlers that bypassed `_is_tool_allowed` (`query_semantic_memory`, `lsp_*`, `uia_get_window_tree`)
+  - Mode tab wired to ModeManager (`current_mode` passed in, `pet_mode` applied on save); opacity slider now live-applies via `setWindowOpacity`; chattiness propagates to BehaviorController live
+  - Cancel-restore covers tts_enabled/tts_voice_id; voice checkbox + Ollama URL emit live preview; provider switch starts/stops EventStreamWorker; Ollama URL/model edits recreate its manager
+  - `OPENCODE_SERVER_URL` wired through worker/EventStreamWorker/daemon spawn (was saved-but-dead)
+  - `test_config_cache` isolation fixed: unpatched `config_set` async saves were truncating the real `daemon_config.json` during test runs (root cause of two truncations; restored from template)
+
 ## Global Constraints (binding authority)
 
 - **Test Gate**: All tests must pass (`py -m pytest tests/ -v`) and complete in < 50 seconds

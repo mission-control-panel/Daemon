@@ -57,6 +57,26 @@ def clear_brain_store_instances(monkeypatch):
     BrainStore._instances.clear()
     monkeypatch.setattr(BrainStore, '_migrate_v1_data', lambda self: None)
 
+@pytest.fixture(autouse=True)
+def preserve_daemon_config_file():
+    """Restore data/daemon_config.json after each test.
+
+    Several config tests exercise config_set/save_config with the real
+    runtime dict; their async saves used to overwrite the developer's
+    actual config file (truncating it to test-sized dicts).
+    """
+    from pathlib import Path as _Path
+    cfg_path = _Path(__file__).resolve().parent.parent / "data" / "daemon_config.json"
+    existed = cfg_path.exists()
+    snapshot = cfg_path.read_bytes() if existed else None
+    yield
+    if existed:
+        if not cfg_path.exists() or cfg_path.read_bytes() != snapshot:
+            cfg_path.write_bytes(snapshot)
+    elif cfg_path.exists():
+        cfg_path.unlink()
+
+
 @pytest.fixture
 def safe_pet_window(app):
     with patch("src.ui.pet_window.ClickThroughManager"), \

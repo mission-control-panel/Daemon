@@ -1,6 +1,34 @@
 # Daemon — Project Dev Memory
 
-## 2026-12-11 — opencode v2 Migration + Local Observability (branch task-6-opencode-v2-observability)
+## 2026-12-11 — Settings Audit Fixes (branch task-7-settings-audit-fixes)
+
+- Removed dead toggles `feature_activity_tracking` + `feature_autonomous_behavior`
+  (dialog param/UI, config FLAT mappings, template keys) — zero runtime consumers.
+- Repaired `feature_*` save path: added missing `NESTED_TO_FLAT` mappings (toggles
+  were silently dropped on save); enforced gates in handlers that bypassed
+  `_is_tool_allowed` (`query_semantic_memory`, `lsp_get_diagnostics`,
+  `lsp_get_symbol_info`, `uia_get_window_tree`); Ollama toast path now consent-checked.
+- Mode tab wired: `_open_settings` passes `current_mode`, `_save_settings` applies
+  `pet_mode` via `ModeManager.set_mode` (was always Desktop Pet + dropped).
+- Opacity slider was saved-but-dead (`_pet_opacity` unread, window forced to 1.0):
+  boot + live preview now `setWindowOpacity(_pet_opacity)`.
+- Chattiness live-applies to `BehaviorController.set_chattiness` (was restart-only).
+- Cancel-restore now covers `tts_enabled`/`tts_voice_id` (was force-enabling TTS).
+  Voice checkbox + Ollama URL edits emit live preview. Provider switch starts/stops
+  EventStreamWorker; Ollama URL/model edits recreate its manager.
+- `OPENCODE_SERVER_URL` wired end-to-end (worker, event worker, daemon serve spawn);
+  stale `gemini-2.5-flash` dialog fallback removed here (model itself is sent at session create since PR #41).
+- Consent tier grouping aligned to AGENTS.md tiers; misleading "enabled by default" text fixed.
+- Test isolation bug: `tests/test_config_cache.py` called real `config_set` unpatched —
+  async saves overwrote `data/daemon_config.json` with test dicts (truncated it twice;
+  restored from template + `behavior.dnd_enabled`). Saves in those tests now patched,
+  fixture deep-copies. Verified: config byte-stable across full suite runs.
+- Suite: 916 passed, 2 skipped, ~27s. Reviewer fixups: silent mode apply (callback
+  shutdowns the pet), template `llm.server_url` corrected to localhost (was Zen
+  gateway; wiring it through broke workers), data config reverted to tracked
+  minimal version, conftest now snapshots/restores `daemon_config.json` per test.
+
+## 2026-12-11 — opencode v2 Migration + Local Observability (branch task-6-opencode-v2-observability, PR #41 merged)
 
 - **opencode serve never started**: spawn used `--log-level DEBUG`; v2.4.5 only accepts
   lowercase. Fixed to `debug` (child exited instantly with usage error in
