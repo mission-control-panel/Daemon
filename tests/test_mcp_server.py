@@ -26,6 +26,8 @@ class TestObservabilityRoutes(unittest.TestCase):
     def test_metrics_and_health_routes(self):
         from starlette.testclient import TestClient
         from src.mcp_server import _create_fastmcp_app
+        from src.observability import init_observability
+        init_observability()
 
         app = _create_fastmcp_app(unittest.mock.MagicMock())
         client = TestClient(app.sse_app(), raise_server_exceptions=False)

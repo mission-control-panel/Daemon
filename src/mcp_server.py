@@ -206,8 +206,15 @@ def _create_fastmcp_app(server_thread):
     async def _metrics_route(request):
         from starlette.responses import Response
         import src.observability as _obs
+        if not getattr(_obs, "_metrics", None):
+            return Response("Metrics not initialized\n", status_code=503, media_type="text/plain")
+        try:
+            body = _obs.get_metrics_output()
+        except Exception:
+            logger.exception("metrics exposition failed")
+            return Response("metrics unavailable\n", status_code=503, media_type="text/plain")
         return Response(
-            content=_obs.get_metrics_output(),
+            content=body,
             media_type=getattr(_obs, "CONTENT_TYPE_LATEST", "text/plain"),
         )
 

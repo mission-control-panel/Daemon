@@ -16,7 +16,7 @@ from typing import Optional
 from urllib.parse import urlparse
 import logging
 
-from src.config import DEFAULT_SERVER_URL, session_set
+from src.config import DEFAULT_SERVER_URL, config_get, session_get, session_set
 
 logger = logging.getLogger(__name__)
 
@@ -27,10 +27,20 @@ _SERVE_PASSWORD: str | None = None
 def get_server_password() -> str:
     """Password for the spawned `opencode serve` (v2 requires Basic auth).
 
-    Generated once per daemon run when the environment does not provide one,
-    so the daemon's own workers can authenticate to the child it spawned.
+    Generated once per daemon run when nothing provides one, so the daemon's
+    own workers can authenticate to the child it spawned. Falls back to the
+    env var, the session store (set at spawn), and the configured
+    `llm.server_password` secret (env / Credential Manager at load).
     """
-    return _SERVE_PASSWORD or (os.environ.get("OPENCODE_SERVER_PASSWORD") or "").strip()
+    if _SERVE_PASSWORD:
+        return _SERVE_PASSWORD
+    env_pw = (os.environ.get("OPENCODE_SERVER_PASSWORD") or "").strip()
+    if env_pw:
+        return env_pw
+    return (
+        session_get("opencode_server_password", "")
+        or (config_get("llm.server_password") or "")
+    ).strip()
 
 
 def server_auth_headers() -> dict:
@@ -40,6 +50,31 @@ def server_auth_headers() -> dict:
         return {}
     token = base64.b64encode(f"opencode:{password}".encode()).decode()
     return {"Authorization": f"Basic {token}"}
+
+
+def _warn_if_unpinned(port: int) -> None:
+    if not get_server_password():
+        logger.warning(
+            "[serve] reusing existing server on port %d without a pinned password; "
+            "set OPENCODE_SERVER_PASSWORD to the password that server expects",
+            port,
+        )
+
+
+def session_model_payload(model_id: str | None) -> dict | None:
+    """Build the v2 create-session ``model`` object from a configured model id.
+
+    Config format is ``provider/model`` (split on the first slash); a bare id
+    without a provider is passed through as-is, empty means serve default.
+    """
+    full = (model_id or "").strip()
+    if not full:
+        return None
+    if "/" in full:
+        provider, mid = full.split("/", 1)
+        if provider and mid:
+            return {"id": mid, "providerID": provider}
+    return {"id": full}
 
 # Win32 creation flags — must be set so the child is detached and has no console
 _DETACHED_PROCESS = 0x00000008
@@ -140,9 +175,11 @@ def ensure_opencode_serve_running(
             time.sleep(0.5)
             if _is_port_bound(host, port, _DEFAULT_BIND_CHECK_TIMEOUT_SEC):
                 logger.debug("[serve] port %d still bound after kill; reusing existing", port)
+                _warn_if_unpinned(port)
                 return True
         else:
             logger.debug("[serve] port %d already bound; opencode not on PATH, reusing", port)
+            _warn_if_unpinned(port)
             return True
 
     # Port is free; try to find opencode on PATH
@@ -169,7 +206,11 @@ def ensure_opencode_serve_running(
         # v2 serve requires Basic auth; pin a password we also know so the
         # daemon's workers can call /api/* instead of failing with 401.
         global _SERVE_PASSWORD
-        _SERVE_PASSWORD = (env.get("OPENCODE_SERVER_PASSWORD") or "").strip() or secrets.token_urlsafe(24)
+        _SERVE_PASSWORD = (
+            (env.get("OPENCODE_SERVER_PASSWORD") or "").strip()
+            or (config_get("llm.server_password") or "").strip()
+            or secrets.token_urlsafe(24)
+        )
         env["OPENCODE_SERVER_PASSWORD"] = _SERVE_PASSWORD
         session_set("opencode_server_password", _SERVE_PASSWORD)
         log_file = open(spawn_log_path, "ab", buffering=0)

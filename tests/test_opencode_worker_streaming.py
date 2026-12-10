@@ -46,8 +46,10 @@ def test_streaming_404_preserves_non_streaming_response():
     def get(url, **kwargs):
         if "/api/event" in url:
             return _response(status=404)
+        import time as _time
+        now_ms = int(_time.time() * 1000)
         return _response(payload={"data": [
-            {"id": "m2", "type": "assistant", "time": {"created": 2, "completed": 3},
+            {"id": "m2", "type": "assistant", "time": {"created": now_ms, "completed": now_ms + 1},
              "content": [{"type": "text", "text": '[{"dialogue":"fallback"}]'}]},
         ]})
 

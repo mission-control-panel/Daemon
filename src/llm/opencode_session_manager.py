@@ -7,7 +7,7 @@ import threading
 import time
 import requests
 
-from src.config import DEFAULT_SERVER_URL
+from src.config import DEFAULT_SERVER_URL, config_get
 
 logger = logging.getLogger(__name__)
 
@@ -117,8 +117,12 @@ class OpenCodeSessionManager:
 
     def _create(self) -> str | None:
         try:
-            from src.opencode_serve_manager import server_auth_headers
-            response = requests.post(f"{self.server_url}/api/session", json={}, headers=server_auth_headers(), timeout=self.request_timeout)
+            from src.opencode_serve_manager import server_auth_headers, session_model_payload
+            payload: dict = {}
+            model = session_model_payload(config_get("llm.model_id"))
+            if model:
+                payload["model"] = model
+            response = requests.post(f"{self.server_url}/api/session", json=payload, headers=server_auth_headers(), timeout=self.request_timeout)
             if response.status_code >= 400:
                 return None
             data = response.json()

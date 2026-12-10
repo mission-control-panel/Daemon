@@ -33,14 +33,17 @@ def _v2_fake_post(reply_text, session_id="sess", call_log=None):
 
 def _v2_fake_get(reply_text):
     """Fake GET transport: message polling returns a completed assistant reply."""
+    import time as _time
+
     def fake_get(url, **kw):
         if "/api/event" in url:
             resp = _mock_response(200, {})
             resp.iter_lines.return_value = []
             return resp
+        now_ms = int(_time.time() * 1000)
         resp = _mock_response(200, {"data": [
-            {"id": "m1", "type": "user", "text": "prompt", "time": {"created": 1}},
-            {"id": "m2", "type": "assistant", "time": {"created": 2, "completed": 3},
+            {"id": "m1", "type": "user", "text": "prompt", "time": {"created": now_ms}},
+            {"id": "m2", "type": "assistant", "time": {"created": now_ms + 1, "completed": now_ms + 2},
              "content": [{"type": "text", "text": reply_text}]},
         ]})
         resp.iter_lines.return_value = []
@@ -401,6 +404,33 @@ def test_mixed_bag_prompt_demands_json_only(qapp):
     prompt = cm.build_mixed_bag_prompt(5)
     assert "JSON array" in prompt
     assert "dialogue" in prompt and "thought" in prompt
+
+
+def test_poll_assistant_text_ignores_previous_turn(qapp):
+    """Reused-session safety: only assistant items from this turn count.
+
+    A completed item from a previous turn must not be returned as this
+    turn's reply, and an in-progress latest step reports complete=False.
+    """
+    from src.llm.opencode_worker import OpencodeWorker
+    worker = OpencodeWorker(prompt="test")
+    sent_ms = 5000
+    stale = {"id": "old", "type": "assistant", "time": {"created": 1000, "completed": 2000},
+             "content": [{"type": "text", "text": "stale reply"}]}
+    partial = {"id": "new", "type": "assistant", "time": {"created": 6000},
+               "content": [{"type": "text", "text": "partial"}]}
+
+    with patch("src.llm.opencode_worker.requests.get",
+               return_value=_mock_response(200, {"data": [stale, partial]})):
+        text, complete = worker._poll_assistant_text("s1", sent_ms)
+    assert (text, complete) == ("partial", False)
+
+    done = dict(partial)
+    done["time"] = {"created": 6000, "completed": 7000}
+    with patch("src.llm.opencode_worker.requests.get",
+               return_value=_mock_response(200, {"data": [stale, done]})):
+        text, complete = worker._poll_assistant_text("s1", sent_ms)
+    assert (text, complete) == ("partial", True)
 
 
 def test_parse_trailing_comma_array(qapp):

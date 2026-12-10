@@ -604,12 +604,16 @@ def config_set(key_path: str, value) -> None:
     callers never block on I/O.
     """
     parts = key_path.split(".")
-    node = _RUNTIME_CONFIG
-    for part in parts[:-1]:
-        if part not in node or not isinstance(node[part], dict):
-            node[part] = {}
-        node = node[part]
-    node[parts[-1]] = value
+    # Mutate under the save lock: save_config snapshots/clears/rebuilds
+    # _RUNTIME_CONFIG under the same lock, so an unlocked mutation here could
+    # be lost (or snapshot mid-clear) by a concurrent async save.
+    with _SAVE_LOCK:
+        node = _RUNTIME_CONFIG
+        for part in parts[:-1]:
+            if part not in node or not isinstance(node[part], dict):
+                node[part] = {}
+            node = node[part]
+        node[parts[-1]] = value
     threading.Thread(target=_async_save, daemon=True).start()
 
 
@@ -659,12 +663,14 @@ def save_config(cfg: dict, path=None) -> None:
             if save_path == CONFIG_PATH:
                 for (section, key), (_, target) in _SECRET_ENV_MAP.items():
                     value = snapshot.get(section, {}).get(key, "") if isinstance(snapshot.get(section), dict) else ""
-                    if value:
+                    if value and _credential_manager_value(target) != str(value):
                         _store_credential(target, str(value))
             disk_cfg = _remove_file_secrets(snapshot)
             save_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(save_path, "w", encoding="utf-8") as f:
+            tmp_path = save_path.parent / (save_path.name + ".tmp")
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(disk_cfg, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_path, save_path)
             if save_path == CONFIG_PATH:
                 _RUNTIME_CONFIG.clear()
                 _RUNTIME_CONFIG.update(copy.deepcopy(snapshot))

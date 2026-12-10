@@ -24,7 +24,7 @@
 - LangChain/LangGraph evaluated: **not used** — `src/llm` already provides provider
   gateway/orchestrator/contracts; opencode itself is the agent harness.
 - Verified live: serve binds 4096, `/health`+`/metrics` 200 on 4097, event stream
-  recovers, consecutive refills succeed (`Refill: added 5 items`). Suite: 909 passed, 2 skipped, ~23s.
+  recovers, consecutive refills succeed (`Refill: added 5 items`). Suite: 912 passed, 2 skipped, ~22s.
 - Storage: everything local under `data/` (brain store is the single
   `daemon_brain_{pet_id}.json` with facts+history+diary; braces are literal — path
   templates are never formatted at the PetWindow call sites). Logs in `logs/`.

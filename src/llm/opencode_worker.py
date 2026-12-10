@@ -19,7 +19,7 @@ import requests
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from src.config import config_get, DEFAULT_SERVER_URL
-from src.opencode_serve_manager import server_auth_headers
+from src.opencode_serve_manager import server_auth_headers, session_model_payload
 from src.observability import (
     RequestTiming, record_request_phase, record_llm_fallback,
     record_request_cancellation,
@@ -227,10 +227,14 @@ class OpencodeWorker(QThread):
             if session_id:
                 self._using_managed_session = True
                 return session_id
+        payload: dict = {}
+        model = session_model_payload(config_get("llm.model_id"))
+        if model:
+            payload["model"] = model
         try:
             resp = requests.post(
                 f"{self._server_url}/api/session",
-                json={},
+                json=payload,
                 headers=server_auth_headers(),
                 timeout=10,
             )
@@ -286,6 +290,7 @@ class OpencodeWorker(QThread):
         self._ensure_tools()
         if self._tools:
             logger.debug("opencode v2 prompt API has no inline tools; opencode runs MCP tools itself")
+        sent_ms = int(time.time() * 1000) - 1000  # tolerance for clock skew
         try:
             resp = requests.post(
                 f"{self._server_url}/api/session/{session_id}/prompt",
@@ -308,48 +313,68 @@ class OpencodeWorker(QThread):
         waited = False
         if not self._abort:
             waited = self._wait_for_idle(session_id, max(1.0, deadline - time.monotonic()))
-        # /wait can return between steps (preamble text landed, JSON step not
-        # yet): only accept text once it is unchanged across two polls.
+        # Accept text only once the latest assistant step is completed AND
+        # the joined text is unchanged across two polls. /wait alone is not
+        # proof of completion (it can return between steps), and with a
+        # reused session a previous turn's completed item must never count —
+        # hence the sent_ms filter in _poll_assistant_text.
         last_text = ""
         stable_polls = 0
+        finished_empty = False
         while time.monotonic() < deadline and not self._abort:
-            text, complete = self._poll_assistant_text(session_id)
+            text, complete = self._poll_assistant_text(session_id, sent_ms)
             if text and text == last_text:
                 stable_polls += 1
-                if (waited or complete) and stable_polls >= 2:
-                    return text
             elif text:
                 last_text = text
                 stable_polls = 0
-            if waited and not text:
+            if text and complete and stable_polls >= 2:
+                return text
+            if complete and not text:
+                finished_empty = True
                 break
             time.sleep(0.5)
+        if finished_empty:
+            logger.debug("post_prompt turn finished with no assistant text (tool-only/empty reply)")
+            return ""
         if not self._abort:
             logger.warning("post_prompt timed out waiting for assistant reply after %ss", self._post_timeout)
             self._timed_out = True
         return ""
 
     def _wait_for_idle(self, session_id: str, timeout_sec: float) -> bool:
-        """Block until the v2 session goes idle (204), or give up (False)."""
-        try:
-            resp = requests.post(
-                f"{self._server_url}/api/experimental/session/{session_id}/wait",
-                json={},
-                headers=server_auth_headers(),
-                timeout=max(1.0, timeout_sec),
-            )
-            return resp.status_code in (200, 204)
-        except Exception as exc:
-            logger.debug("wait_for_idle failed (%s); falling back to polling", type(exc).__name__)
-            return False
+        """Block until the v2 session goes idle (204), in short chunks.
 
-    def _poll_assistant_text(self, session_id: str) -> tuple[str, bool]:
-        """Join all assistant steps' text; complete=True when the latest step finished.
+        Chunked so abort() stays responsive even if the server never
+        answers: each chunk is at most 5s and re-checks the abort flag.
+        """
+        end = time.monotonic() + timeout_sec
+        while not self._abort and time.monotonic() < end:
+            try:
+                resp = requests.post(
+                    f"{self._server_url}/api/experimental/session/{session_id}/wait",
+                    json={},
+                    headers=server_auth_headers(),
+                    timeout=min(5.0, max(0.5, end - time.monotonic())),
+                )
+            except requests.exceptions.Timeout:
+                continue
+            except Exception as exc:
+                logger.debug("wait_for_idle failed (%s); falling back to polling", type(exc).__name__)
+                return False
+            if resp.status_code in (200, 204):
+                return True
+            if resp.status_code >= 400:
+                return False
+        return False
+
+    def _poll_assistant_text(self, session_id: str, sent_ms: int = 0) -> tuple[str, bool]:
+        """Join this turn's assistant steps; complete when the latest finished.
 
         A v2 turn is multiple assistant steps (preamble fragments complete
         one-by-one while later steps still run), so a single completed item
-        is not the turn's end — only return text the caller accepts once the
-        latest assistant item carries time.completed (or /wait returned).
+        is not the turn's end. Items created before sent_ms (previous turns
+        of a reused session) are ignored.
         """
         try:
             resp = requests.get(
@@ -370,6 +395,11 @@ class OpencodeWorker(QThread):
         assistants = [
             m for m in items
             if isinstance(m, dict) and (m.get("type") or m.get("role")) == "assistant"
+            and not (
+                sent_ms
+                and (m.get("time") or {}).get("created")
+                and m["time"]["created"] < sent_ms
+            )
         ]
         if not assistants:
             return "", False
@@ -461,17 +491,30 @@ class OpencodeWorker(QThread):
         event_session = part.get("sessionID") or props.get("sessionID")
         if event_session and event_session != session_id:
             return
-        if part.get("type") not in (None, "text"):
+        etype = event.get("type", "")
+        if etype == "session.text.ended":
+            full = part.get("text") or props.get("text") or ""
+            if isinstance(full, str) and full:
+                self._stream_text = full
+        elif etype == "session.text.delta":
+            delta = part.get("delta") or props.get("delta") or ""
+            if isinstance(delta, str) and delta:
+                self._stream_text += delta
+        elif etype and etype != "message.part.updated":
+            # reasoning/tool/other deltas must not leak into partial dialogue
             return
-        text = part.get("text") or part.get("delta") or part.get("content")
-        if not isinstance(text, str) or not text:
-            return
-        if part.get("delta") is not None:
-            self._stream_text += text
-        elif text.startswith(self._stream_text):
-            self._stream_text = text
         else:
-            self._stream_text += text
+            if part.get("type") not in (None, "text"):
+                return
+            text = part.get("text") or part.get("delta") or part.get("content")
+            if not isinstance(text, str) or not text:
+                return
+            if part.get("delta") is not None:
+                self._stream_text += text
+            elif text.startswith(self._stream_text):
+                self._stream_text = text
+            else:
+                self._stream_text += text
         from src.llm import extract_dialogue_stream
         dialogue = extract_dialogue_stream(self._stream_text)
         if not dialogue or dialogue == self._stream_dialogue:
