@@ -17,8 +17,6 @@ tests/test_data_viewer_dialog.py: ============================== 1 passed in 0.0
 tests/test_diary_store.py: ============================= 18 passed in 0.16s ==============================
 tests/test_event_worker.py: ============================== 1 passed in 0.13s ==============================
 tests/test_events.py: ============================= 22 passed in 0.09s ==============================
-tests/test_firebase_auth.py: ============================= 16 passed in 0.22s ==============================
-tests/test_firebase_crud.py: ============================= 13 passed in 0.54s ==============================
 tests/test_fsm.py: ============================= 32 passed in 0.13s ==============================
 tests/test_fsm_bridge.py: ============================== 6 passed in 0.09s ==============================
 tests/test_gcd.py: ======================== 4 passed, 1 warning in 1.86s =========================

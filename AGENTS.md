@@ -38,7 +38,7 @@ After completing any task, update `memory/project-dev-memory.md` with the task r
 
 ## Project
 
-Transparent always-on-top Windows desktop companion built with PyQt6. Named **Daemon**. Reacts to system activity (APM, active window, typing), provides floating interface to the `opencode` multi-agent CLI, and maintains persistent memory via Firebase.
+Transparent always-on-top Windows desktop companion built with PyQt6. Named **Daemon**. Reacts to system activity (APM, active window, typing), provides floating interface to the `opencode` multi-agent CLI, and maintains persistent memory locally (fully offline — no accounts, no cloud sync).
 
 **Working directory:** `C:\Users\ponna\Project\Daemon`
 **Git root:** `C:\Users\ponna\Project\Daemon`
@@ -112,7 +112,7 @@ daemon.py main()
   ├─ _ensure_ffmpeg_on_path()          # Finds WinGet ffmpeg, adds to PATH
   ├─ load_config()                     # data/daemon_config.json → nested dict
   │   └─ setattr(constants, key, val)  # Patches constants module at runtime
-  ├─ argparse (--debug, --verbose, --no-opencode, --no-auth, --pet-id)
+  ├─ argparse (--debug, --verbose, --no-opencode, --pet-id)
   ├─ _acquire_lock(pet_id)             # PID-based single-instance guard
   ├─ setup_logging(log_dir, debug, json_output)  # RotatingFileHandler, CorrelationIdDefault, structlog
   ├─ init_observability()            # Prometheus metrics registry + DaemonMetrics
@@ -121,8 +121,7 @@ daemon.py main()
   ├─ ensure_opencode_serve_running()   # Kill-respawn opencode serve on :4096
   ├─ load_state()                      # data/.daemon_state.json → {mood, interactions, ...}
   ├─ QApplication()
-  ├─ FirebaseAuth()                    # Load saved tokens from data/.daemon_auth.json
-  └─ PetWindow(opencode_enabled, initial_state, auth, pet_id)
+  └─ PetWindow(opencode_enabled, initial_state, pet_id)
       ├─ _setup_window()               # Frameless | TopMost | Tool, full-screen
       ├─ Config → _pet_scale, _pet_opacity, _pet_speed_multiplier, _chattiness
       ├─ PetFSM + PetRenderer + EmotionAnimator
@@ -137,7 +136,7 @@ daemon.py main()
       ├─ _fsm_timer (33ms)  → _tick()          # Physics, animation, FSM
       ├─ _behavior_timer (1s) → _master_tick()  # Autonomous behavior tree
       ├─ _health_timer (10s) → health check     # opencode serve TCP check
-      ├─ QTimer.singleShot(500) → _on_boot_check_auth()  # Firebase gate
+      ├─ QTimer.singleShot(500) → _on_boot_complete()  # seed local brain + refresh RAG
       └─ MCPServer.start()
 ```
 
@@ -162,11 +161,9 @@ daemon.py main()
 
 daemon.py finally block:
 16. Release PID lock
-17. MemoryManager.sync_from_local() → Firestore
-18. Push pending diary entries → Firestore
-19. Save history + memory locally
-20. stop_opencode_serve()
-21. save_state({mood, interactions, runtime_seconds, ...})
+17. Save history + memory locally
+18. stop_opencode_serve()
+19. save_state({mood, interactions, runtime_seconds, ...})
 ```
 
 ---
@@ -250,25 +247,23 @@ ThoughtPool.remaining() < threshold
   → _on_refill_result() → ThoughtPool.on_refill_result()
 ```
 
-### Memory Sync Pipeline
+### Memory Pipeline (local-only, no sign-in)
 ```
 Boot:
-  FirebaseAuth.load() → token check → LoginDialog if needed
-  → FirebaseCRUD(token_provider, project_id)
-  → MemoryManager.sync_to_local(memory)
-    → Firestore users/{uid}/pets/{pet_id} → Memory.remember() per field
-  → DiaryStore: fetch from Firebase, dedup via content hash
+  Memory + History + DiaryStore load from local JSON files
+  → PetWindow._seed_local_brain(): DEFAULT_BRAIN defaults filled into
+    local Memory for fields not yet set (existing facts untouched)
+  → RAG index rebuilt from local memory + diary records
 
 Runtime:
   WriteCoalescer (8s QTimer) flushes dirty flags:
     memory → Memory._save()
     history → History._save()
     diary → DiaryStore._write_atomic()
-    brain → MemoryManager.retry_pending_writes()
+  brain_update (LLM) → apply_brain_update() → local Memory.remember()
 
 Quit:
-  MemoryManager.sync_from_local(memory) → split user/pet fields → Firestore
-  push_pending_diaries() → Firestore
+  WriteCoalescer.flush() + Memory.save() + History.save() (all local)
 ```
 
 ### Correlation ID Pipeline
@@ -467,30 +462,23 @@ Also serves HTTP endpoints: `/health`, `/metrics`, `/log`.
 
 ---
 
-## Memory Architecture (3-Tier)
+## Memory Architecture (local-only)
 
 ```
 ┌──────────────────────────────────────────┐
-│ Tier 3 — Cloud (Source of Truth)         │
-│ Firestore: users/{uid}/pets/{pet_id}     │
-│   ├─ core_brain doc (22 fields)          │
-│   └─ diary subcollection                 │
-│ Security: per-user auth (firestore.rules)│
-└──────────────────┬───────────────────────┘
-                   │ FirebaseCRUD (3-attempt retry, 0.5s backoff)
-┌──────────────────┴───────────────────────┐
-│ Tier 2 — Bridge                          │
-│ MemoryManager: sync_to_local / from_local│
-│   ├─ _pending_writes deque (retry queue) │
-│   └─ USER_LEVEL_KEYS split at sync       │
-└──────────────────┬───────────────────────┘
-                   │ WriteCoalescer (8s QTimer)
-┌──────────────────┴───────────────────────┐
-│ Tier 1 — Local (Fast Cache)              │
+│ Local JSON stores (source of truth)      │
 │ Memory: data/.daemon_memory.json (50 max)│
 │ History: data/.daemon_history.json (100)  │
 │ DiaryStore: data/.daemon_diary.json (200) │
+│ Brain schema: data/brain_schema.json     │
 │ All: atomic .tmp+.bak writes             │
+└──────────────────┬───────────────────────┘
+                   │ WriteCoalescer (8s QTimer)
+┌──────────────────┴───────────────────────┐
+│ In-memory: Memory / History / DiaryStore │
+│ RAG index rebuilt from local records     │
+│ Brain defaults seeded at boot for        │
+│ fields not yet set (no accounts/cloud)   │
 └──────────────────────────────────────────┘
 ```
 
@@ -548,10 +536,7 @@ Single unified `ThoughtPool` with 4 item types:
 | `diary_store.py` | `DiaryStore` | Atomic diary I/O, SHA-256 dedup, 200 cap, .bak backup |
 | `behavior_controller.py` | `BehaviorController` | Pure-logic autonomous behavior: timers, engagement, emotion, backoff, EventBus dispatch. Zero Qt imports |
 | `brain_schema.py` | `BRAIN_SCHEMA`, `apply_brain_update` | 22-field schema, locked fields, type validation |
-| `memory_manager.py` | `MemoryManager` | Firebase bridge: sync_to/from_local, user/pet field split |
-| `firebase_crud.py` | `FirebaseCRUD` | Firestore REST via firebase-admin SDK, 3-attempt retry |
-| `firebase_auth.py` | `FirebaseAuth` | Firebase Auth REST API, token refresh, persistence |
-| `write_coalescer.py` | `WriteCoalescer(QObject)` | 8s QTimer batched flush for 5 dirty flags |
+| `write_coalescer.py` | `WriteCoalescer(QObject)` | 8s QTimer batched flush for 4 dirty flags (memory/history/diary/response_cache) |
 | `persistence.py` | `save_state`, `load_state` | Atomic JSON state to data/.daemon_state.json |
 | `tts_worker.py` | `TTSWorker(QThread)` | edge_tts/pyttsx3 → pydub pitch shift → winsound playback |
 | `settings_dialog.py` | `SettingsDialog(QDialog)` | 5 tabs: Mode, Appearance, Voice, Capabilities (merged feature toggles + consent tiers), Connections. Provider switch (opencode↔Ollama) offloads all Ollama HTTP probes to a background thread; model validation is debounced; "Restart Ollama" re-probes |
@@ -559,7 +544,6 @@ Single unified `ThoughtPool` with 4 item types:
 | `llm/ollama_manager.py` | `OllamaManager(QObject)` | Manages `ollama serve` lifecycle via QProcess + health timer; warms the model on a daemon thread (non-blocking) |
 | `llm/ollama_worker.py` | `OllamaWorker(QThread)` | Stateless Ollama HTTP bridge; maps MCP tools to Ollama native `tools`; falls back to opencode on parse failure |
 | `thought_log_dialog.py` | `ThoughtLogDialog(QDialog)` | Matrix-style green-on-black log viewer, 1s refresh |
-| `login_dialog.py` | `LoginDialog(QDialog)` | Kenny-persona email/password auth modal |
 | `fsm_bridge.py` | `FSMActionBridge(QObject)` | pyqtSignal relay: MCP thread → Qt main thread |
 | `mcp_server.py` | `MCPServer`, `MCPHandler` | JSON-RPC 2.0 HTTP on :4097, 11 tools, consent gating |
 | `logging_setup.py` | `setup_logging` | RotatingFileHandler, 7-day cleanup, per-module levels |
@@ -570,11 +554,9 @@ Single unified `ThoughtPool` with 4 item types:
 
 | File | Responsibility |
 |------|----------------|
-| `daemon.py` | Entry point: argparse, PID lock, crash hook, auth gate, shutdown |
-| `seed_brain.py` | Standalone Firestore brain seeder: --view, --merge, --seed-defaults |
+| `daemon.py` | Entry point: argparse, PID lock, crash hook, shutdown |
 
 | `scripts/generate_ast_map.py` | AST parser → data/codebase_map.json (29 classes, 33 functions) |
-| `firestore.rules` | Per-user auth, pet-level scoping |
 | `.opencode/skills/kenny/SKILL.md` | Kenny persona, 12 MCP tools, profanity param (`full`/`moderate`/`sfw`), two-stage output contract (investigation = natural language, generation = strict JSON), locked brain fields, Mixed-Bag item types, spatial TTL guidance (loaded natively by opencode serve) |
 | `daemon.spec` | PyInstaller --onefile spec (⚠️ references deleted assets/) |
 
@@ -586,14 +568,11 @@ Single unified `ThoughtPool` with 4 item types:
 | `test_pet_window.py` | ~45KB, integration + session + dispatch tests |
 | `test_mcp_server.py` | ~23KB, 49+ MCP tool + consent tests |
 | `test_opencode_worker.py` | Structured schema, session reuse, fallback tests |
-| `test_memory_manager.py` | Firebase mocked tests + retry queue |
 | `test_animator.py` | 54 emotion/particle/transform tests |
 | `test_response_pool.py` | ThoughtPool type filtering, spatial TTL, priority |
 | `test_response_manager.py` | Single pool + Mixed-Bag + persistence |
 | `test_write_coalescer.py` | Flush + dirty flags + diary integration |
 | `test_diary_store.py` | Atomic I/O, backup, cap, dedup |
-| `test_firebase_crud.py` | 22 CRUD + retry tests |
-| `test_firebase_auth.py` | Auth REST API tests |
 | `test_typing_buffer.py` | 13 keystroke capture tests |
 | `test_tts_worker.py` | 9 TTS pipeline tests |
 | `test_settings_dialog.py` | 5 settings UI tests |
@@ -614,13 +593,12 @@ All files stored in project `data/` directory (gitignored):
 
 | File | Class | Content |
 |------|-------|---------|
-| `data/.daemon_memory.json` | `Memory` | User-taught key-value facts (max 50); seeded from Firestore on boot |
+| `data/.daemon_memory.json` | `Memory` | User-taught key-value facts (max 50); brain defaults seeded locally on boot |
 | `data/.daemon_history.json` | `History` | Conversation log (max 100 entries) |
 | `data/.daemon_response_cache.json` | `AutonomousResponseManager` | ThoughtPool items (max 20), 7-day TTL |
-| `data/.daemon_diary.json` | `DiaryStore` | Diary entries, SHA-256 dedup, synced flag (max 200) |
+| `data/.daemon_diary.json` | `DiaryStore` | Diary entries, SHA-256 dedup (max 200) |
 | `data/.daemon_state.json` | `persistence` | Runtime state: mood, interactions, runtime_seconds, first_run_done |
-| `data/daemon_config.json` | `config` | Nested config: llm, pet, tts, consent, firebase sections |
-| `data/.daemon_auth.json` | `FirebaseAuth` | Firebase auth tokens: uid, email, idToken, refreshToken, expires_at |
+| `data/daemon_config.json` | `config` | Nested config: llm, pet, tts, consent sections |
 | `data/codebase_map.json` | AST mapper | Auto-generated architecture map (29 classes, 33 functions) |
 | `data/.daemon_{pet_id}.lock` | PID lock | Single-instance guard (pet_id-scoped) |
 | `data/.daemon_thoughts.log` | PetWindow | Internal monologue log (1000 line cap, rotate to 500) |
@@ -662,8 +640,7 @@ Nested JSON with 5 sections:
     "allow_mouse_interference": false,
     "allow_window_management": false,
     "allow_keyboard_injection": false
-  },
-  "firebase": { "api_key": "..." }
+  }
 }
 ```
 
@@ -685,7 +662,6 @@ Config values override constants.py at startup via `setattr(constants, key, val)
 | Emoji rendering | `font.setFamilies` with `"Segoe UI Emoji"` fallback in QPainter |
 | AUTONOMOUS_THINKING never exits | All callbacks must clear `_autonomous_query_pending` |
 | Eye pupil drift in rotated states | Screen-space atan2 — max 15° mismatch, intentional tradeoff |
-| `firebase_admin` duplicate init | Guard with `try: firebase_admin.get_app()` → `except ValueError: initialize_app()` |
 | WriteCoalescer ignores unknown flags | Add new flag to `_dirty` dict before calling `mark_dirty()` |
 | OpencodeWorker as local var GC'd | Store in `self._refill_workers[pool_type]` before `start()` |
 | Auto-serve port TIME_WAIT | Previous serve exit puts port in TIME_WAIT ~60s; daemon falls back |
@@ -717,7 +693,6 @@ Config values override constants.py at startup via `setattr(constants, key, val)
 | **Double window title call** | `pet_window.py:538, 567` | LOW | ✅ False alarm | Already cached via `get_active_window_title()` (Phase 51) |
 | **TypingBuffer signal spam** | `typing_buffer.py:54-70` | MEDIUM | ✅ Fixed | 50ms debounce timer (Phase 51) |
 | **`_dispatch_multiplexed` session reuse** | `pet_window.py:1587-1605` | MEDIUM | ✅ Fixed | Reuse `_opencode_session_id` (Phase 51) |
-| **Firestore write per brain field** | `pet_window.py:2058-2079` | HIGH | ✅ False alarm | `.set()` with `merge=True` is a single-doc write (Phase 51) |
 
 ## 🏗️ ARCHITECTURAL ISSUES (Priority Order)
 
@@ -725,7 +700,6 @@ Config values override constants.py at startup via `setattr(constants, key, val)
 |-------|--------|----------------|--------|
 | **God Object: PetWindow (2,118→1,997 lines)** | Maintainability, testing, coupling | Split into: PetController, AutonomyEngine, LLMInterface, PersistenceLayer, SystemIntegration | ✅ Ongoing | Initial BehaviorController extraction done in Phase 52 |
 | **Two-timer drift risk** | Idle tracking inaccuracy | Use `time.monotonic()` deltas instead of tick counting | ✅ Fixed |
-| **Memory sync race (local↔Firebase)** | Data loss on crash | Add `atexit` + signal handlers for graceful flush | ✅ Fixed | atexit handler + signal handlers (Phase 51) |
 | **OpencodeWorker fragile JSON parse** | Silent failures, hard to debug | Enforce schema at LLM level; single strict parse | ✅ Fixed | Enhanced diagnostics (Phase 51) |
 | **Consent matrix tier inconsistency** | UX confusion | Remap tools: toast→notifications, screenshot→media_access | ❌ Pending |
 | **No structured logging/observability** | Production debugging impossible | Add `structlog`, Prometheus metrics, OpenTelemetry tracing | ❌ Pending |
@@ -754,7 +728,6 @@ Config values override constants.py at startup via `setattr(constants, key, val)
 | **Observability Stack** | Prometheus /metrics, Grafana dashboard, OpenTelemetry tracing |
 | **Multi-Pet Support** | PetManager spawning multiple PetWindow instances |
 | **Voice Interaction (STT)** | Whisper.cpp wake word + speech recognition |
-| **Cross-Device Sync** | Multiple Daemon instances sharing Firebase UID |
 | **Personality Evolution** | Affinity score unlocks emotions, seasonal overlays |
 | **Rich Screen Understanding** | OCR + accessibility tree + VLM for visual context |
 
@@ -827,13 +800,12 @@ FSMActionBridge relays MCP handler thread → main Qt thread. No mutexes needed.
 ## Running
 
 ```powershell
-pip install PyQt6 pynput pytest requests pyttsx3 comtypes Pillow firebase-admin
+pip install PyQt6 pynput pytest requests pyttsx3 comtypes Pillow
 py -m pytest tests/ -v
 py daemon.py
 py daemon.py --debug       # run the application with DEBUG logging
 py daemon.py --verbose     # enable DEBUG diagnostic logging
 py daemon.py --no-opencode # disable opencode integration
-py daemon.py --no-auth     # skip Firebase auth login gate
 py daemon.py --pet-id foo  # use pet_id "foo" instead of "kenny"
 ```
 

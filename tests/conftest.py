@@ -41,23 +41,14 @@ def mock_background_workers():
          patch("src.ui.pet_window.ClickThroughManager"), \
          patch("PyQt6.QtWidgets.QSystemTrayIcon"), \
          patch("src.ui.pet_window.OpencodeWorker"), \
-         patch("src.ui.pet_window.MemoryManager") as mock_mem, \
          patch("src.ui.pet_window.History") as mock_hist, \
          patch("src.ui.pet_window.DiaryStore") as mock_diary:
         mock_tb.return_value.get_context.return_value = ""
-        mock_mem.return_value = _mock_firebase_diary(mock_mem.return_value)
         mock_hist.read_local.return_value = None
         mock_hist.write_local.return_value = None
         mock_diary.read.return_value = None
         mock_diary.write.return_value = None
         yield
-
-def _mock_firebase_diary(m: MagicMock) -> MagicMock:
-    m.read_local_diary.return_value = None       
-    m.fetch_all_diary_entries.return_value = []   
-    m.write_local_diary = MagicMock()
-    m.push_pending_diaries.return_value = 0
-    return m
 
 from src.brain_store import BrainStore
 
@@ -88,7 +79,6 @@ def safe_pet_window(app):
         if hasattr(window, '_behavior_timer'): window._behavior_timer.stop()
         if hasattr(window, '_boot_timer'): window._boot_timer.stop()
         if hasattr(window, '_health_timer'): window._health_timer.stop()
-        if hasattr(window, '_firestore_sync_timer'): window._firestore_sync_timer.stop()
-        
+
         window.close()
         window.deleteLater()

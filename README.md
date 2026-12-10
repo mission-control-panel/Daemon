@@ -72,7 +72,7 @@ name changes.
 
 ## Architecture Overview
 
-Daemon is a stateful Qt6 desktop companion driven by three interconnected systems: a Finite State Machine for visual behaviors, a noReply context-injection pipeline for LLM communication, and a layered storage stack (local JSON + Firebase) for persistent memory.
+Daemon is a stateful Qt6 desktop companion driven by three interconnected systems: a Finite State Machine for visual behaviors, a noReply context-injection pipeline for LLM communication, and a local JSON storage stack for persistent memory (fully offline — no accounts, no cloud sync).
 
 ```
                            ┌──────────────────────────────┐
@@ -112,8 +112,7 @@ Daemon is a stateful Qt6 desktop companion driven by three interconnected system
                            │  │  Memory / History /       │ │
                            │  │  DiaryStore /             │ │
                            │  │  WriteCoalescer /         │ │
-                           │  │  MemoryManager /          │ │
-                           │  │  FirebaseCRUD              │ │
+                           │  │  (local JSON only)          │ │
                            │  └─────────────────────────┘ │
                            └──────────────────────────────┘
 | structlog>=24.1.0   # Structured logging with correlation IDs |
@@ -200,62 +199,49 @@ Autonomous triggers are minimal prompts (`Mode`, `APM`, `Idle seconds`, optional
 
 ## Memory Architecture
 
-### Three Layers
+### Local Layers
 
 ```
 ┌─────────────────────────────────────────────┐
-│ Layer 3: Firebase Firestore (source of truth)│
-│  daemon_data/core_brain  ← document          │
-│  daemon_diary            ← collection        │
+│ Local JSON stores (source of truth)          │
+│  Memory     → data/.daemon_memory.json       │
+│  History    → data/.daemon_history.json      │
+│  DiaryStore → data/.daemon_diary.json        │
+│  Response   → data/.daemon_response_cache.json│
+│  State      → data/.daemon_state.json        │
+│  Brain schema → data/brain_schema.json       │
 ├─────────────────────────────────────────────┤
-│ Layer 2: MemoryManager (bridge)              │
-│  sync_to_local() / sync_from_local()         │
-│  pending-write retry queue                   │
-│  FirebaseCRUD wrapper (3-attempt retry)      │
-├─────────────────────────────────────────────┤
-│ Layer 1: Local JSON (fast cache)             │
-│  Memory     → ~/.daemon_memory.json           │
-│  History    → ~/.daemon_history.json          │
-│  DiaryStore → ~/.daemon_diary.json           │
-│  Response   → ~/.daemon_response_cache.json  │
-│  State      → ~/.daemon_state.json           │
+│ In-memory: Memory / History / DiaryStore     │
+│  WriteCoalescer batches disk writes (8s)     │
+│  RAG index rebuilt from local records        │
 └─────────────────────────────────────────────┘
-| structlog>=24.1.0   # Structured logging with correlation IDs |
-| prometheus-client>=0.19.0 # Prometheus metrics endpoint |
 ```
 
 ### Boot Sequence
 
 1. Startup → `load_config()` → `ensure_opencode_serve_running()` → `load_state()`
-2. `PetWindow.__init__()` creates `Memory`, `History`, `MemoryManager`, `DiaryStore`
-3. `_init_diary()`:
-   - `MemoryManager.sync_to_local(memory)` — fetches `core_brain` from Firestore, writes all fields into local `Memory`
-   - Loads diary from local file; if missing, fetches from Firebase (limit 200)
-   - On first-ever run (`first_run_done=False`): seeds 3 diary entries with the user's linguistic mistakes
-4. `ContextManager.inject_full()` on first API session — includes all brain fields + last 5 diary entries
+2. `PetWindow.__init__()` creates `Memory`, `History`, `DiaryStore` (all local)
+3. `_init_diary()` loads the diary from the local file; on first-ever run (`first_run_done=False`) it seeds 3 diary entries with the user's linguistic mistakes
+4. `_on_boot_complete()` seeds brain-schema defaults into local `Memory` for fields not yet set (existing facts untouched), then refreshes the local RAG index
+5. `ContextManager.inject_full()` on first API session — includes all brain fields + last 5 diary entries
 
 ### During Session
 
-- **Memory**: Key-value facts (`!remember key: value`), auto-populated from Firestore brain, cap at 50 facts. LLM can emit `brain_update` in JSON responses to add facts (only unlocked fields in `BrainSchema`).
+- **Memory**: Key-value facts (`!remember key: value`), cap at 50 facts, persisted locally. LLM can emit `brain_update` in JSON responses to add facts (only unlocked fields in `BrainSchema`).
 - **History**: Last 100 conversation entries (`user_input` ↔ `daemon_response`), wrapped by `ContextManager` into `build_trigger()` prompts.
 - **Diary**: Append-only local list during session. Marked dirty on write → flushed by `WriteCoalescer` every 8 seconds.
-- **Brain updates**: LLM can emit `brain_update` dict in trigger responses → validated by `apply_brain_update()` (respects `locked=True` fields) → written to Firestore + local Memory.
+- **Brain updates**: LLM can emit `brain_update` dict in trigger responses → validated by `apply_brain_update()` (respects `locked=True` fields) → written to local Memory.
 
 ### Quit Sequence
 
 1. Timers stopped → `WriteCoalescer.stop()` + `flush()` (synchronous)
-2. `brain` pending writes retried via `MemoryManager.retry_pending_writes()`
-3. `MemoryManager.sync_from_local(memory)` — pushes changed local facts back to Firestore `core_brain`
-4. `MemoryManager.push_pending_diaries()` — pushes unsynced diary entries to Firestore `daemon_diary`
-5. `History.save()`, `Memory.save()`, `save_state()` — atomic tmp+replace writes with `.bak` backup
+2. `History.save()`, `Memory.save()`, `save_state()` — atomic tmp+replace writes with `.bak` backup (all local, nothing leaves the machine except LLM requests)
 
 ### Brain Schema
 
 Defined in `src/brain_schema.py`. 22 fields with `locked` flags:
-- **Locked fields** (6): `primary_directive_override`, `daemon_profession`, `daemon_name`, `daemon_personality`, `daemon_origin`, `daemon_runtime_info`, `daemon_current_form`, `user_name`, `user_profession` — only settable via `seed_brain.py`
+- **Locked fields** (6): `primary_directive_override`, `daemon_profession`, `daemon_name`, `daemon_personality`, `daemon_origin`, `daemon_runtime_info`, `daemon_current_form`, `user_name`, `user_profession` — not settable via LLM `brain_update`
 - **Unlockable fields** (16): `long_term_goals`, `user_habits`, `blackmail_material`, `daemon_quirks`, `daemon_habits`, `daemon_fears`, `daemon_likes`, `daemon_catchphrases`, `recent_blackmail_log`, `user_preferences`, `insider_knowledge` — LLM can append to these
-
-`seed_brain.py` is a standalone CLI utility to view/merge/seed the Firestore `core_brain` document.
 
 ---
 
@@ -353,11 +339,9 @@ When wander timer fires from IDLE, the pet enters PERIMETER state (not random wa
 | `src/context_menu.py` | `PetContextMenu(QMenu)` — 6 actions: build events, memory recall, history, pin, quit |
 | `src/memory.py` | `Memory` — local JSON key-value fact store (`.bak` recovery) |
 | `src/history.py` | `History` — local JSON conversation log (100 entries, `.bak` recovery) |
-| `src/memory_manager.py` | `MemoryManager` — Firestore bridge: sync brain + diary, retry queue |
-| `src/firebase_crud.py` | `FirebaseCRUD` — generic Firestore wrapper with 3-attempt retry, 6 verbs |
 | `src/brain_schema.py` | Brain schema definition (26 fields), `apply_brain_update()`, `DEFAULT_BRAIN`, validation |
 | `src/diary_store.py` | `DiaryStore` — atomic local diary I/O, 200-entry cap, backup recovery |
-| `src/write_coalescer.py` | `WriteCoalescer` — QTimer batched flush (8s) for 5 dirty flags |
+| `src/write_coalescer.py` | `WriteCoalescer` — QTimer batched flush (8s) for 4 dirty flags |
 | `src/persistence.py` | `save_state()` / `load_state()` — `~/.daemon_state.json`, atomic write |
 | `src/config.py` | `load_config()` / `save_config()` — `~/.daemon_config.json`, 19 overridable keys |
 | `src/opencode_serve_manager.py` | Auto-spawn `opencode serve` on boot, port-bound detection |
@@ -365,7 +349,6 @@ When wander timer fires from IDLE, the pet enters PERIMETER state (not random wa
 | `src/settings_dialog.py` | `SettingsDialog(QDialog)` — size/opacity/speed sliders + voice toggle |
 | `src/active_window.py` | `get_active_window_title()` — Win32 `GetForegroundWindow` |
 | `src/logging_setup.py` | Unified stdlib logging with `RotatingFileHandler` |
-| `seed_brain.py` | Standalone Firestore brain seeder — view/merge/seed core_brain document |
 
 | `.opencode/skills/kenny/SKILL.md` | Full Kenny persona + action matrix + output contract (loaded natively by OpenCode) |
 
@@ -375,10 +358,10 @@ When wander timer fires from IDLE, the pet enters PERIMETER state (not random wa
 
 | File | Class | Content |
 |------|-------|---------|
-| `~/.daemon_memory.json` | `Memory` | Key-value facts (seeded from Firestore, updated by LLM) |
+| `~/.daemon_memory.json` | `Memory` | Key-value facts (brain defaults seeded locally, updated by LLM) |
 | `~/.daemon_history.json` | `History` | Last 100 conversations |
 | `~/.daemon_response_cache.json` | `AutonomousResponseManager` | Unified ThoughtPool cache |
-| `~/.daemon_diary.json` | `DiaryStore` | Diary entries (synced to Firebase daemon_diary on quit) |
+| `~/.daemon_diary.json` | `DiaryStore` | Diary entries (local only) |
 | `~/.daemon_state.json` | `persistence` | Runtime state (mood, interactions, first_run_done) |
 | `~/.daemon_config.json` | `config` | User overrides (model, scale, opacity, speed, TTS) |
 | `~/.daemon.lock` | PID lock | Single-instance guard |
@@ -426,171 +409,23 @@ Alternatively, store the secret in Windows Credential Manager under
 
 ---
 
-## Cloud Authentication & Backend Architecture
+## Local-Only Storage (No Accounts, No Cloud)
 
-### Security Model: Backend-Only Firebase Access
+Daemon has **no sign-in and no cloud sync**. Memory, brain, history, and diary
+live exclusively in local JSON files under `data/` (atomic `.tmp` + `.bak`
+writes, batched by `WriteCoalescer`). The only network traffic is to the
+local LLM provider (opencode serve on `127.0.0.1:4096`, or Ollama on
+`127.0.0.1:11434`).
 
-**CRITICAL**: Desktop clients **must not** hold or request Firebase service-account credentials. All cloud authentication and data access is mediated through a trusted backend service.
-
-#### Design
-
-1. **Desktop Client**: Authenticates against a **Daemon backend service** over HTTPS using email/password only.
-2. **Backend Service**: Holds Firebase Admin SDK credentials and Firebase Web API keys (server-only).
-3. **Token Exchange**: Backend returns encrypted session tokens after validating credentials against Firebase.
-4. **Data Proxy**: All Firestore reads/writes are routed through backend endpoints; client never calls Firestore REST directly.
-
-#### Configuration
-
-Set `firebase.auth_backend_url` in Settings → Connections or via environment:
-
-```powershell
-$env:FIREBASE_AUTH_BACKEND_URL = "https://daemon-backend-abc123.run.app"
-```
-
-#### Backend Endpoint Contract
-
-The backend must expose these HTTPS endpoints with Bearer token authentication:
-
-**Authentication Routes**:
-- `POST /auth/sign-in` — Email/password login
-  - Request: `{ "email": "user@example.com", "password": "secret" }`
-  - Response: `{ "uid": "...", "idToken": "...", "refreshToken": "...", "expiresIn": 3600 }`
-- `POST /auth/sign-up` — New account registration
-  - Request: `{ "email": "user@example.com", "password": "secret" }`
-  - Response: Same as sign-in
-- `POST /auth/refresh` — Renew expired token
-  - Request: `{ "refreshToken": "..." }`
-  - Response: `{ "idToken": "...", "expiresIn": 3600 }`
-
-**Data Routes** (require Bearer `Authorization: Bearer <idToken>` header):
-- `GET /data/document?collection=...&doc_id=...` — Fetch single document
-- `PATCH /data/document` — Update document (`{ "collection": "...", "doc_id": "...", "fields": {...} }`)
-- `DELETE /data/document?collection=...&doc_id=...` — Delete document
-- `POST /data/collection?collection=...` — List collection
-- `POST /data/batch` — Multi-document write (`{ "writes": [...] }`)
-- `GET /data/query?...` — Query with filters (syntax: Firestore-compatible)
-- `POST /data/vector-search` — Vector search (if RAG enabled)
-
-**Health Route**:
-- `GET /health` — Returns `{ "status": "ok" }`
-
-#### Backend Implementation Options
-
-Choose one deployment pattern for your backend:
-
-**Option 1: Firebase Cloud Run (Recommended)**
-- Deploy a Node.js / Python service on Cloud Run that imports `firebase-admin`.
-- Set environment: `FIREBASE_PROJECT_ID`, `FIREBASE_DATABASE_URL`, `FIREBASE_WEB_API_KEY`.
-- Example: `https://daemon-api-abc123.run.app/auth/sign-in`
-- Pro: Fully managed, auto-scales, integrates seamlessly with Firestore.
-- Con: Firebase project resource + compute cost.
-
-**Option 2: Firebase Cloud Functions**
-- Lightweight HTTP functions for auth/CRUD endpoints.
-- Deploy with `firebase deploy --only functions`.
-- Pro: Lower cost for light usage.
-- Con: Cold start latency (mitigated by connection pooling).
-
-**Option 3: Firebase App Hosting (Next.js / Angular Backend)**
-- Deploy a server-side backend (Next.js API routes, Angular Universal).
-- Include Firebase Admin SDK initialization in your backend.
-- Pro: Full application control, supports complex workflows.
-- Con: Higher complexity.
-
-**Option 4: Custom HTTPS Service (Docker / Kubernetes)**
-- Run your own backend on a VPS, container orchestration, or on-premises.
-- Include `firebase-admin` SDK in your service.
-- Pro: Complete control.
-- Con: Operational overhead.
-
-#### Example: Cloud Run Backend (Node.js)
-
-```javascript
-// backend/functions/index.js
-const express = require('express');
-const admin = require('firebase-admin');
-const cors = require('cors');
-
-admin.initializeApp();
-const auth = admin.auth();
-const db = admin.firestore();
-
-const app = express();
-app.use(cors({ origin: 'http://localhost:4097' })); // Allow desktop client
-
-// Authentication
-app.post('/auth/sign-in', async (req, res) => {
-  const { email, password } = req.body;
-  try {
-    // Call Firebase REST API to sign in
-    const signInUrl = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${process.env.FIREBASE_WEB_API_KEY}`;
-    const response = await fetch(signInUrl, {
-      method: 'POST',
-      body: JSON.stringify({ email, password, returnSecureToken: true })
-    });
-    const data = await response.json();
-    if (data.error) return res.status(400).json(data.error);
-    res.json({ uid: data.localId, idToken: data.idToken, refreshToken: data.refreshToken, expiresIn: 3600 });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Data proxy
-app.patch('/data/document', async (req, res) => {
-  const { collection, doc_id, fields } = req.body;
-  const uid = req.user.uid; // From verified ID token
-  try {
-    await db.collection(collection).doc(doc_id).set({ ...fields, updated_by: uid }, { merge: true });
-    res.json({ success: true });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-exports.api = functions.https.onRequest(app);
-```
-
-Deploy with:
-
-```bash
-firebase deploy --only functions
-```
-
-Then configure Daemon:
-
-```powershell
-$env:FIREBASE_AUTH_BACKEND_URL = "https://us-central1-your-project.cloudfunctions.net/api"
-```
-
-#### Local Development (No Backend)
-
-When `firebase.auth_backend_url` is not configured:
-- Cloud sign-in is available when `FIREBASE_WEB_API_KEY` is configured; Daemon
-  uses Firebase Identity Toolkit and Firestore REST directly.
-- Without `FIREBASE_WEB_API_KEY`, cloud sign-in is unavailable.
-- Daemon runs in **local-only mode** with offline memory (local JSON only).
-- Autonomous chat and response cache still work.
-- Perfect for testing LLM behavior without cloud persistence.
-
-#### Direct Firebase Client Mode
-
-For development or a trusted desktop install, enable Firebase Email/Password
-authentication in the Firebase Console and set the Web API key in the runtime
-environment. The key is not stored in `daemon_config.json`:
-
-```powershell
-$env:FIREBASE_WEB_API_KEY = "your-firebase-web-api-key"
-py .\daemon.py
-```
-
-Direct mode calls Firebase Identity Toolkit for sign-in/sign-up, Secure Token
-for refresh, and Firestore REST with the user's ID token. Firestore rules must
-enforce `request.auth.uid`. Never use a Firebase Admin SDK service-account JSON
-file in the desktop client.
+- **Brain**: schema in `data/brain_schema.json`; defaults are seeded into
+  local `Memory` at boot for fields not yet set. LLM `brain_update` writes
+  unlocked fields to local memory only.
+- **Secrets**: provider API keys come from environment variables or Windows
+  Credential Manager — never from `daemon_config.json`.
+- **RAG**: in-memory vector index over local memory + diary records; no
+  remote vector search.
 
 ---
-
 ## Commands
 
 | Action | Result |
@@ -599,8 +434,6 @@ file in the desktop client.
 | `py daemon.py --debug` | Run the application with global DEBUG logging |
 | `py daemon.py --verbose` | DEBUG-level logging to console + file |
 | `py daemon.py --no-opencode` | Disable all LLM integration |
-| `py seed_brain.py` | View current Firestore brain + diff from defaults |
-| `py seed_brain.py --seed-defaults` | Push DEFAULT_BRAIN to Firestore |
 | `py -m pytest tests/ -v` | Run all tests |
 
 ### In-Pet Commands
@@ -608,7 +441,7 @@ file in the desktop client.
 | Input | Effect |
 |-------|--------|
 | Double-click pet | Open query input → send to opencode |
-| `!remember key: value` | Store a fact in local + cloud memory |
+| `!remember key: value` | Store a fact in local memory |
 | `!forget key` | Remove a fact |
 | `!memories` | Show all stored facts |
 | `!history` | Show recent conversations |
@@ -626,7 +459,6 @@ file in the desktop client.
 PyQt6>=6.7.0        # GUI framework
 pynput>=1.7.7       # Global keyboard/mouse monitoring
 openai>=1.0.0       # SDK (legacy, not currently used)
-firebase-admin>=6.5.0  # Firestore cloud sync
 requests             # HTTP to opencode API
 edge-tts             # Azure Neural TTS (voice generation)
 pyttsx3              # Local SAPI TTS fallback
@@ -643,7 +475,7 @@ pytest               # Test runner
 py -m pytest tests/ -v
 ```
 
-688 passed, 1 skipped across 53 test files.
+902 passed, 2 skipped across 104 test files.
 
 ---
 
@@ -657,6 +489,6 @@ py -m pytest tests/ -v
 | Window transparency | Win32 ctypes (`WS_EX_TRANSPARENT`, `SetWindowLongW`) |
 | AI bridge | opencode HTTP API (127.0.0.1:4096) |
 | AI model | DeepSeek V4 Flash via OpenCode Go |
-| Persistence | Firebase Firestore + local JSON (`.bak` recovery) |
+| Persistence | Local JSON files (`.bak` recovery), fully offline |
 | Voice | edge-tts (Azure Neural) + pyttsx3 (SAPI) + pydub DSP |
 | Web search | Built into OpenCode Go (via Exa AI) |

@@ -30,7 +30,6 @@ from src.constants import (
     SQUASH_STRETCH_DURATION_MS, PERIMETER_FALL_CHANCE,
     RISKY_KEYWORDS,
     APM_PANIC_THRESHOLD_LOW, APM_PANIC_THRESHOLD_HIGH, APM_PANIC_COOLDOWN_SEC,
-    FIRESTORE_SYNC_INTERVAL_SEC,
     BUBBLE_MS_PER_CHAR, BUBBLE_MIN_DURATION_MS, BUBBLE_MAX_DURATION_MS,
     TYPEWRITER_TICK_MS, TYPEWRITER_CHARS_PER_TICK,
 )
@@ -50,7 +49,6 @@ from src.llm.interactive_fast_path import InteractiveFastPath
 from src.memory import Memory
 from src.memory import EmbeddingEngine, RAGRetriever
 from src.history import History
-from src.memory_manager import MemoryManager
 from src.write_coalescer import WriteCoalescer
 from src.diary_store import DiaryStore
 from src.action_layer import ActionLayer
@@ -75,9 +73,6 @@ from src.autonomy import AutonomousResponseManager, BehaviorController
 
 logger = logging.getLogger(__name__)
 
-_LOGIN_PROMPT = "Intruder! I-I don't recognize your clearance, man! Identify yourself before I freak out!"
-_LOGIN_SUCCESS = "Oh, it's just you. You coulda said so, jeez. Welcome back to this digital hellhole."
-
 
 class PetWindow(QWidget):
     def __init__(
@@ -87,8 +82,6 @@ class PetWindow(QWidget):
         initial_state: dict | None = None,
         memory_path: str | None = None,
         history_path: str | None = None,
-        auth: "FirebaseAuth | None" = None,
-        fresh_login: bool = False,
         pet_id: str = "kenny",
         plugin_registry: object = None,
         **kwargs
@@ -97,12 +90,10 @@ class PetWindow(QWidget):
             opencode_enabled = kwargs.pop("agy_enabled")
         super().__init__()
         self._pet_id = pet_id
-        self._auth = auth
         self._opencode_enabled = opencode_enabled
         self._plugin_registry = plugin_registry
         initial_state = initial_state or {}
         self._initial_state = initial_state
-        self._fresh_login = fresh_login
         self.mood_score = initial_state.get("mood", 0)
         self.interaction_count = initial_state.get("interactions", 0)
 
@@ -224,7 +215,6 @@ class PetWindow(QWidget):
         self._context_menu.signals.sleep_toggle.connect(self._on_sleep_toggle)
         self._context_menu.signals.mute_toggle.connect(self._on_mute_toggle)
         self._context_menu.signals.wipe_memory.connect(self._on_wipe_memory)
-        self._context_menu.signals.sign_out.connect(self._on_sign_out)
         self._context_menu.signals.observability_requested.connect(self._open_observability_url)
 
         self._apm_worker = APMWorker()
@@ -279,9 +269,6 @@ class PetWindow(QWidget):
 
         self._memory = Memory(path=brain_path)
         self._history = History(path=brain_path)
-        self._crud = None
-        self._firebase_available = False
-        self._firebase_mem = None
         self._diary_path = brain_path
 
         self._diary_store = DiaryStore(self._diary_path)
@@ -311,7 +298,6 @@ class PetWindow(QWidget):
         self._mcp_server._features = self._config.get("features", {})
         self._write_coalescer = WriteCoalescer(
             memory=self._memory, history=self._history,
-            memory_manager=self._firebase_mem,
             diary_store=self._diary_store,
             parent=self,
         )
@@ -423,11 +409,6 @@ class PetWindow(QWidget):
         self._health_timer.timeout.connect(self._on_health_check)
         self._health_timer.start()
 
-        # Periodic Firestore sync timer — started after Firebase auth in _on_boot_check_auth
-        self._firestore_sync_timer = QTimer(self)
-        self._firestore_sync_timer.setInterval(FIRESTORE_SYNC_INTERVAL_SEC * 1000)
-        self._firestore_sync_timer.timeout.connect(self._on_firestore_sync_tick)
-
         # Refill worker state
         self._last_refill_attempt = 0.0
         self._refill_failed_count = 0
@@ -468,7 +449,7 @@ class PetWindow(QWidget):
         self._boot_timer = QTimer(self)
         self._boot_timer.setSingleShot(True)
         self._boot_timer.setInterval(500)
-        self._boot_timer.timeout.connect(self._on_boot_check_auth)
+        self._boot_timer.timeout.connect(self._on_boot_complete)
         self._boot_timer.start()
         if hasattr(self._mcp_server, "start"):
             self._mcp_server.start()
@@ -936,15 +917,6 @@ class PetWindow(QWidget):
             # Save to DiaryStore
             if hasattr(self, '_diary_store'):
                 self._diary_store.add_diary_entry(summary, int(time.time()))
-            # Push to Firebase
-            if hasattr(self, '_firebase_mem') and self._firebase_mem and hasattr(self, '_diary_store'):
-                diary_entries = self._diary_store.get_entries()
-                diary_texts = [e.get("content", "") for e in diary_entries]
-                existing = self._diary_store.read()
-                diary_synced = existing.get("synced", 0) if existing else 0
-                self._firebase_mem.push_pending_diaries(
-                    self._diary_store, diary_texts, diary_synced,
-                )
             logger.info("Session summarized and saved.")
         else:
             logger.debug("Summary: no usable content from response")
@@ -1093,8 +1065,6 @@ class PetWindow(QWidget):
             self._greeting_timer.stop()
         if hasattr(self, "_boot_timer"):
             self._boot_timer.stop()
-        if hasattr(self, "_firestore_sync_timer"):
-            self._firestore_sync_timer.stop()
         self._log_data_state("Shutdown")
         self._response_manager.stop()
         try:
@@ -1244,8 +1214,6 @@ class PetWindow(QWidget):
             llm_model_id=self._config.get("llm", {}).get("model_id") or "gemini-2.5-flash",
             llm_api_key=self._config.get("llm", {}).get("api_key", ""),
             llm_server_url=self._config.get("llm", {}).get("server_url") or "http://127.0.0.1:4096",
-            firebase_project_id=self._config.get("firebase", {}).get("project_id", ""),
-            firebase_auth_backend_url=self._config.get("firebase", {}).get("auth_backend_url", ""),
             **self._saved_consent,
             **self._saved_features,
             parent=self,
@@ -1292,7 +1260,6 @@ class PetWindow(QWidget):
         nested_cfg = copy.deepcopy(self._config)
         for section, section_values in unflatten_config(values).items():
             nested_cfg.setdefault(section, {}).update(section_values)
-        nested_cfg["firebase"] = dict(self._config.get("firebase", {}))
         try:
             save_config(nested_cfg)
         except (MissingConfigurationError, OSError) as exc:
@@ -2266,18 +2233,6 @@ class PetWindow(QWidget):
         if not QDesktopServices.openUrl(QUrl(url)):
             logger.warning("Could not open observability URL: %s", url)
 
-    def _on_sign_out(self) -> None:
-        if self._auth:
-            self._auth.sign_out()
-        if self._firestore_sync_timer.isActive():
-            self._firestore_sync_timer.stop()
-        self._firebase_mem = None
-        self._crud = None
-        self._rag_retriever.crud = None
-        self._firebase_available = False
-        self._fresh_login = True
-        self._show_bubble("Firebase account signed out. Cloud memory is offline until next launch.")
-
     def _rag_records(self) -> list[dict[str, Any]]:
         records = [
             {"id": f"memory:{key}", "source": "memory", "content": str(value)}
@@ -2305,86 +2260,36 @@ class PetWindow(QWidget):
         self._pinned = not self._pinned
         self._context_menu.set_pinned(self._pinned)
 
-    def _on_boot_check_auth(self) -> None:
-        from src.firebase_crud import FirebaseCRUD
+    def _seed_local_brain(self) -> None:
+        """Seed brain-schema defaults into local Memory for fields not yet set."""
+        from src.brain_schema import DEFAULT_BRAIN
 
-        uid = None
-
-        if self._fresh_login:
-            self._fsm.transition_to(PetState.DEVASTATED)
-            self._clear_bubble_queue()
-            self._show_bubble(_LOGIN_PROMPT)
-
-            def on_sign_in(email: str, password: str) -> str | None:
-                return self._auth.sign_in(email, password, remember_me=dialog.remember_me)
-            def on_sign_up(email: str, password: str) -> str | None:
-                return self._auth.sign_up(email, password, remember_me=dialog.remember_me)
-
-            def get_auth_error_message() -> str | None:
-                messages = {
-                    "INVALID_LOGIN_CREDENTIALS": "Sign-in failed. Check your email and password.",
-                    "EMAIL_EXISTS": "An account with this email already exists. Sign in instead.",
-                    "INVALID_EMAIL": "Enter a valid email address.",
-                    "WEAK_PASSWORD": "Choose a stronger password.",
-                    "backend_not_configured": "Authentication service is not configured.",
-                    "backend_network_error": "Could not reach authentication service. Check your connection.",
-                }
-                return messages.get(self._auth.last_error_code)
-
-            from .login_dialog import LoginDialog
-
-            dialog = LoginDialog(
-                on_sign_in=on_sign_in,
-                on_sign_up=on_sign_up,
-                get_error_message=get_auth_error_message,
-                parent=self,
-            )
-            if dialog.exec() == QDialog.DialogCode.Accepted:
-                uid = self._auth.uid
+        existing = self._memory.get_all()
+        seeded = 0
+        for key, value in DEFAULT_BRAIN.items():
+            if key in existing:
+                continue
+            if isinstance(value, list):
+                val_str = "; ".join(str(v) for v in value if v)
+            elif isinstance(value, dict):
+                val_str = "; ".join(f"{k}={v}" for k, v in value.items())
             else:
-                self._force_quit_app()
-                return
+                val_str = str(value).strip()
+            if val_str:
+                self._memory.remember(key, val_str)
+                seeded += 1
+        if seeded:
+            logger.info("[DATA] Seeded %d default brain field(s) into local memory", seeded)
 
-        if self._auth and self._auth.uid:
-            uid = self._auth.uid
-
-        self._crud = FirebaseCRUD(auth=self._auth, project_id=self._config.get("firebase", {}).get("project_id", "")) if uid else None
-        self._rag_retriever.crud = self._crud
-        if uid:
-            self._rag_retriever.collection = f"users/{uid}/pets/{self._pet_id}/memories"
-
-        if self._crud and self._crud.available and uid:
-            self._firebase_mem = MemoryManager(crud=self._crud, uid=uid, pet_id=self._pet_id)
-            self._firebase_available = True
-            self._firestore_sync_timer.start()
-            self._write_coalescer._memory_manager = self._firebase_mem
-            brain = self._firebase_mem.load_current_brain()
-            if brain:
-                self._firebase_mem.sync_to_local(self._memory, brain=brain)
-            diary = self._firebase_mem.fetch_all_diary_entries()
-            if diary:
-                self._diary_store.write(diary, len(diary))
-            self._refresh_rag_records()
-            self._show_bubble(_LOGIN_SUCCESS)
-        else:
-            self._firebase_available = False
-            self._refresh_rag_records()
-            self._show_bubble("Holy crap... my brain is offline! I'm trapped locally! Oh man!")
-
+    def _on_boot_complete(self) -> None:
+        self._seed_local_brain()
+        self._refresh_rag_records()
         self._fsm.transition_to(PetState.IDLE)
         self._events.publish(Event(
             type=EventType.PET_BOOT_COMPLETED,
             source="pet_window",
             data={}
         ))
-
-    def _on_firestore_sync_tick(self) -> None:
-        if not self._firebase_available or not self._firebase_mem:
-            return
-        try:
-            self._firebase_mem.sync_from_local(self._memory)
-        except Exception:
-            logger.exception("_on_firestore_sync_tick failed")
 
     def _on_health_check(self) -> None:
         from src.opencode_serve_manager import check_health
@@ -2708,23 +2613,11 @@ class PetWindow(QWidget):
                     )
 
     def _init_diary(self) -> None:
-        """Load diary from local file or fetch from Firebase on first run."""
-        try:
-            if self._firebase_mem:
-                self._firebase_mem.sync_to_local(self._memory)
-                self._firebase_available = True
-        except Exception as e:
-            self._firebase_available = False
-            logger.warning("Firebase unavailable: %s", e)
+        """Load diary from the local file."""
         local = self._diary_store.read()
         if local and local.get("entries"):
             self._diary_store.write(local["entries"], local.get("synced", 0))
             logger.info("Diary loaded from local file (%d entries)", len(local["entries"]))
-        else:
-            if self._firebase_mem:
-                entries = self._firebase_mem.fetch_all_diary_entries(limit=200)
-                self._diary_store.write(entries, len(entries))
-                logger.info("Diary fetched from Firebase (%d entries)", len(entries))
         diary_entries = self._diary_store.get_entries()
         first_run_done = self._initial_state.get("first_run_done", False)
         if not diary_entries and not first_run_done:
@@ -3063,11 +2956,8 @@ class PetWindow(QWidget):
         hist_count = self._history.count() if hasattr(self, "_history") else 0
         diary_count = len(self._diary_store.get_entries()) if hasattr(self, "_diary_store") else 0
         try:
-            if hasattr(self, "_firebase_mem"):
-                brain = self._firebase_mem.load_current_brain()
-                brain_fields = len(brain)
-            else:
-                brain_fields = 0
+            from src.brain_schema import DEFAULT_BRAIN
+            brain_fields = sum(1 for k in self._memory.get_all() if k in DEFAULT_BRAIN)
         except Exception:
             brain_fields = 0
         pool_count = self._response_manager.remaining() if hasattr(self, "_response_manager") else 0
@@ -3285,8 +3175,6 @@ class PetWindow(QWidget):
             logger.debug("_on_brain_update: nothing to apply (all locked or invalid)")
             return
         logger.info("[DATA] brain_update applied %d field(s): %s", len(applied), list(applied.keys()))
-        if self._firebase_available:
-            self._firebase_mem.update_brain(applied)
         for key, value in applied.items():
             if isinstance(value, list):
                 val_str = "; ".join(str(v) for v in value)

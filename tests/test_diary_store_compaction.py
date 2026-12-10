@@ -8,6 +8,12 @@ import pytest
 from src.diary_store import DiaryStore, calculate_content_hash
 
 
+def _today_noon() -> float:
+    """Today at local noon — offsets of a few hours stay on the same day at any run time."""
+    import datetime as _dt
+    return _dt.datetime.combine(_dt.date.today(), _dt.time(12, 0)).timestamp()
+
+
 def _make_entry(content: str, timestamp: float | None = None) -> dict:
     ts = timestamp if timestamp is not None else time.time()
     return {
@@ -38,7 +44,7 @@ def test_compact_does_nothing_below_threshold():
 
 def test_compact_merges_day_clusters():
     """Day with >3 entries should be replaced by a summary entry."""
-    now = time.time()
+    now = _today_noon()
     entries = [
         _make_entry(f"the quick brown fox jumps over the lazy dog {i}", now - i * 3600)
         for i in range(5)
@@ -54,7 +60,7 @@ def test_compact_merges_day_clusters():
 
 def test_compact_preserves_recent_entries():
     """Entries on a day with ≤3 should survive compaction."""
-    now = time.time()
+    now = _today_noon()
     # 4 entries from 3 days ago (>3 per day → compressed), 2 from today (≤3 → kept)
     old_entries = [
         _make_entry(f"old entry number {i} about something", now - 3 * 86400 - i * 3600)
@@ -127,7 +133,7 @@ def test_compact_uses_earliest_timestamp():
 
 def test_compact_multiple_days():
     """Multiple days each with >3 entries should each be summarised."""
-    now = time.time()
+    now = _today_noon()
     entries = []
     for i in range(4):
         entries.append(_make_entry(f"hiking in the mountains adventure {i}", now - 2 * 86400 - i * 3600))

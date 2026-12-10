@@ -15,20 +15,6 @@ def check_opencode(server_url: str):
     except requests.exceptions.RequestException as e:
         print(f"  [WARN] Could not connect to OpenCode. Is 'opencode serve' running? Error: {e}")
 
-def test_firebase_backend(backend_url: str):
-    print("Testing Daemon auth backend...")
-    if not backend_url:
-        print("  [WARN] Firebase cloud sync is offline; configure firebase.auth_backend_url.")
-        return
-    try:
-        resp = requests.get(f"{backend_url.rstrip('/')}/health", timeout=5)
-        if resp.status_code == 200:
-            print("  [OK] Daemon auth backend is reachable.")
-        else:
-            print(f"  [WARN] Backend /health returned HTTP {resp.status_code}.")
-    except requests.exceptions.RequestException as e:
-        print(f"  [WARN] Could not reach Daemon auth backend: {e}")
-
 from src.opencode_serve_manager import ensure_opencode_serve_running, stop_opencode_serve
 
 if __name__ == "__main__":
@@ -43,9 +29,7 @@ if __name__ == "__main__":
         print("  [WARN] Failed to start OpenCode server.")
         
     check_opencode(opencode_url)
-    print()
-    test_firebase_backend(cfg.get("firebase", {}).get("auth_backend_url", ""))
-    
+
     print("\nStopping local opencode server...")
     stop_opencode_serve()
     print("--- Test Complete ---")

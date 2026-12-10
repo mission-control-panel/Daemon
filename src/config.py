@@ -22,25 +22,12 @@ class MissingConfigurationError(Exception):
     pass
 
 
-def firebase_auth_configured(config: dict) -> bool:
-    """Return whether either backend or direct Firebase auth is configured."""
-    firebase = config.get("firebase", {})
-    backend_url = firebase.get("auth_backend_url", "")
-    web_api_key = firebase.get("api_key", "")
-    return any(
-        isinstance(value, str) and bool(value.strip())
-        for value in (backend_url, web_api_key)
-    )
-
-
 # Secrets never come from JSON config. Environment variables are the portable
 # source; Windows Credential Manager is an optional local fallback.
 _SECRET_ENV_MAP = {
     ("llm", "api_key"): ("OPENCODE_API_KEY", "Daemon/OpenCodeApiKey"),
     ("llm", "zen_api_key"): ("OPENCODE_ZEN_API_KEY", "Daemon/OpenCodeZenApiKey"),
-    # Legacy direct-Firebase mode; production uses firebase.auth_backend_url.
     ("ide_bridge", "token"): ("IDE_BRIDGE_TOKEN", "Daemon/IdeBridgeToken"),
-    ("firebase", "api_key"): ("FIREBASE_WEB_API_KEY", "Daemon/FirebaseWebApiKey"),
 }
 
 
@@ -150,8 +137,6 @@ FLAT_TO_NESTED = {
     "feature_code_intelligence": ("features", "code_intelligence"),
     "feature_desktop_interaction": ("features", "desktop_interaction"),
     "window_monitor": ("window", "monitor"),
-    "FIREBASE_AUTH_BACKEND_URL": ("firebase", "auth_backend_url"),
-    "FIREBASE_PROJECT_ID": ("firebase", "project_id"),
     "MCP_HOST": ("mcp", "host"),
     "MCP_PORT": ("mcp", "port"),
     "APM_HYPER_THRESHOLD": ("behavior", "apm_hyper_threshold"),
@@ -198,7 +183,6 @@ FLAT_TO_NESTED = {
     "BRAIN_PATH": ("storage", "brain_path"),
     "SESSION_PATH": ("storage", "session_path"),
     "STATE_PATH": ("storage", "state_path"),
-    "AUTH_TOKEN_PATH": ("storage", "auth_token_path"),
     "RESPONSE_CACHE_PATH": ("storage", "response_cache_path"),
     "THOUGHTS_LOG_PATH": ("storage", "thoughts_log_path"),
     "PET_WIDTH": ("visuals", "pet_width"),
@@ -278,8 +262,6 @@ NESTED_TO_FLAT = {
     ("consent", "allow_keyboard_injection"): "allow_keyboard_injection",
     ("consent", "allow_window_management"): "allow_window_management",
     ("window", "monitor"): "window_monitor",
-    ("firebase", "auth_backend_url"): "FIREBASE_AUTH_BACKEND_URL",
-    ("firebase", "project_id"): "FIREBASE_PROJECT_ID",
     ("mcp", "host"): "MCP_HOST",
     ("mcp", "port"): "MCP_PORT",
     ("behavior", "apm_hyper_threshold"): "APM_HYPER_THRESHOLD",
@@ -327,7 +309,6 @@ NESTED_TO_FLAT = {
     ("storage", "session_path"): "SESSION_PATH",
     ("storage", "response_cache_path"): "RESPONSE_CACHE_PATH",
     ("storage", "state_path"): "STATE_PATH",
-    ("storage", "auth_token_path"): "AUTH_TOKEN_PATH",
     ("storage", "thoughts_log_path"): "THOUGHTS_LOG_PATH",
     ("visuals", "pet_width"): "PET_WIDTH",
     ("visuals", "pet_height"): "PET_HEIGHT",
@@ -397,10 +378,6 @@ def _remove_file_secrets(file_cfg: dict) -> dict:
         section_cfg = cleaned.get(section)
         if isinstance(section_cfg, dict):
             section_cfg.pop(key, None)
-    firebase_cfg = cleaned.get("firebase")
-    if isinstance(firebase_cfg, dict):
-        firebase_cfg.pop("api_key", None)
-        firebase_cfg.pop("credentials_path", None)
     return cleaned
 
 
@@ -414,12 +391,6 @@ def _apply_env_overrides(cfg: dict) -> dict:
             if section not in cfg:
                 cfg[section] = {}
             cfg[section][subkey] = val
-    project_id = os.environ.get("FIREBASE_PROJECT_ID", "")
-    if project_id and project_id.strip():
-        cfg.setdefault("firebase", {})["project_id"] = project_id.strip()
-    backend_url = os.environ.get("FIREBASE_AUTH_BACKEND_URL", "")
-    if backend_url and backend_url.strip():
-        cfg.setdefault("firebase", {})["auth_backend_url"] = backend_url.strip()
     return cfg
 
 
@@ -428,7 +399,7 @@ def validate_config(cfg: dict) -> None:
     missing = []
 
     # 1. Top-Level Structure Checks
-    required_sections = ["user", "llm", "pet", "tts", "consent", "window", "firebase", "mcp", "behavior", "logging", "storage", "visuals", "triggers"]
+    required_sections = ["user", "llm", "pet", "tts", "consent", "window", "mcp", "behavior", "logging", "storage", "visuals", "triggers"]
     for section in required_sections:
         if section not in cfg or not isinstance(cfg[section], dict):
             missing.append(f"Section '{section}'")
@@ -448,9 +419,6 @@ def validate_config(cfg: dict) -> None:
             missing.append("llm.api_key or llm.zen_api_key")
         if not cfg.get("llm", {}).get("server_url"):
             missing.append("llm.server_url")
-    if not cfg.get("firebase", {}).get("project_id"):
-        missing.append("firebase.project_id")
-
     if missing:
         details = f"Missing mandatory configuration fields: {', '.join(missing)}"
         if "llm.api_key or llm.zen_api_key" in missing:
@@ -559,7 +527,7 @@ def flatten_config(cfg: dict) -> dict:
     """Flatten nested config dict to environment variable format.
 
     Args:
-        cfg: Nested configuration dict with sections like "llm", "firebase", etc.
+        cfg: Nested configuration dict with sections like "llm", "pet", etc.
 
     Returns:
         Dict with environment variable names as keys and config values as values.
@@ -580,7 +548,7 @@ def unflatten_config(flat: dict) -> dict:
         flat: Dict with environment variable names as keys.
 
     Returns:
-        Nested configuration dict with sections like "llm", "firebase", etc.
+        Nested configuration dict with sections like "llm", "pet", etc.
     """
     cfg = {}
 

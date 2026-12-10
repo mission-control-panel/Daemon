@@ -46,7 +46,7 @@ Sensors -> EventBus -> BehaviorController -> priority scheduler
 ```
 
 The Qt event loop must remain responsive regardless of model, network, TTS,
-MCP, or Firebase activity. Cached reactions and deterministic state changes
+MCP, or LLM activity. Cached reactions and deterministic state changes
 serve latency-sensitive interactions; model calls provide novelty and
 complex planning.
 
@@ -59,42 +59,33 @@ complex planning.
 - Idle resident memory: target `<200 MB` on representative hardware.
 - Camera and microphone: disabled by default and local-only when explicitly
      enabled.
-- Cloud memory sync: opt-in and never required for local startup.
+- No cloud sync: memory and brain are local-only; startup never requires network or an account.
 - Intrusive OS actions: consent-gated, bounded, cancellable, and auditable.
 
 ---
 
-## 1. Memory System Architecture (3-Tier)
+## 1. Memory System Architecture (local-only)
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
 │                        MEMORY ARCHITECTURE                          │
 ├─────────────────────────────────────────────────────────────────────┤
 │                                                                     │
-│  TIER 3: CLOUD (Firestore) — Source of Truth                       │
-│  ─────────────────────────────────────────────────────────────      │
-│  • users/{uid}/pets/{pet_id}             → 22-field brain schema      │
-│  • users/{uid}/pets/{pet_id}/diary       → 200-entry capped diary     │
-│  • FirebaseCRUD (REST API)             → 3-attempt retry + fallback │
-│  • FirebaseAuth (REST API)             → Email/password + refresh   │
-│                                                                     │
-│  TIER 2: BRIDGE (MemoryManager) — Sync & Retry                     │
-│  ─────────────────────────────────────────────────────────────      │
-│  • load_current_brain()          → Firestore → local Memory         │
-│  • sync_to_local()               → Brain fields → Memory (50 max)   │
-│  • sync_from_local()             → Memory → Firestore (merge)       │
-│  • fetch_all_diary_entries()     → All 200 entries at boot          │
-│  • push_pending_diaries()        → Local → Firebase on quit         │
-│  • retry_pending_writes()        → Queued writes on WriteCoalescer  │
-│  • _pending_writes (deque)       → Two-tier fallback after CRUD     │
-│                                                                     │
-│  TIER 1: LOCAL (Fast Cache) — Runtime Access                       │
+│  LOCAL JSON STORES — Source of Truth (fully offline, no accounts)   │
 │  ─────────────────────────────────────────────────────────────      │
 │  • Memory (data/.daemon_memory.json)     → 50 key-value facts       │
 │  • History (data/.daemon_history.json)   → 100 conversation entries │
-│  • DiaryStore (data/.daemon_diary.json)  → 200 entries + synced idx │
-│  • ResponseManager (data/.daemon_response_cache.json) → single ThoughtPool (max 20) │
+│  • DiaryStore (data/.daemon_diary.json)  → 200 entries              │
+│  • Brain schema (data/brain_schema.json) → field types/defaults     │
+│  • ResponseManager (data/.daemon_response_cache.json) → ThoughtPool │
+│                                                                     │
+│  RUNTIME ACCESS                                                     │
+│  ─────────────────────────────────────────────────────────────      │
 │  • WriteCoalescer (8s batched flush)     → Atomic tmp+replace + .bak│
+│  • _seed_local_brain() at boot           → DEFAULT_BRAIN → Memory   │
+│    (only for fields not yet set; existing facts untouched)          │
+│  • RAGRetriever                          → Local vector index over  │
+│    memory + diary records (no remote search)                        │
 │                                                                     │
 └─────────────────────────────────────────────────────────────────────┘
 ```
@@ -103,45 +94,40 @@ complex planning.
 
 ```
 BOOT (daemon.py → PetWindow.__init__):
-  1. FirebaseAuth.load() → token from data/.daemon_auth.json
-  2. FirebaseCRUD → Firestore client (lazy init)
-  3. MemoryManager.load_current_brain() → core_brain doc
-  4. MemoryManager.sync_to_local(Memory) → populates local Memory
-  5. MemoryManager.fetch_all_diary_entries(200) → DiaryStore.add_diary_entry()
-  6. DiaryStore.read() → local diary (fallback, .bak recovery)
-  7. PluginRegistry + PluginManager discover & load plugins (plugins/*.py)
-  8. apply_plugin_profiles() → merge plugin profiles into EMOTION_PROFILES
-  9. WriteCoalescer.start() → 8s flush timer
- 10. ResponseManager._load() → cache with 7-day TTL pruning
- 11. load_session() → resume LLMSessionState (session_id + history) if available
+  1. Memory / History / DiaryStore load from local JSON (with .bak recovery)
+  2. _init_diary() → local diary entries (seeded on first-ever run)
+  3. PluginRegistry + PluginManager discover & load plugins (plugins/*.py)
+  4. apply_plugin_profiles() → merge plugin profiles into EMOTION_PROFILES
+  5. WriteCoalescer.start() → 8s flush timer
+  6. ResponseManager._load() → cache with 7-day TTL pruning
+  7. load_session() → resume LLMSessionState (session_id + history) if available
+  8. _on_boot_complete() → _seed_local_brain() + RAG refresh → FSM IDLE
 
 RUNTIME (PetWindow):
   • Memory.remember() → WriteCoalescer.mark_dirty("memory")
   • History.add_entry() → WriteCoalescer.mark_dirty("history")
   • _add_diary_entry() → WriteCoalescer.mark_dirty("diary")
   • ResponseManager → mark_dirty("response_cache") on pool changes
-  • brain_update → FirebaseCRUD.set() → _pending_writes if fail
-  • WriteCoalescer.flush() every 8s → atomic writes + retry queue
+  • brain_update → apply_brain_update() → local Memory.remember()
+  • WriteCoalescer.flush() every 8s → atomic local writes
 
 QUIT (daemon.py finally block):
   1. save_session() → persist LLM session state (id + last 30 turns)
-  2. MemoryManager.sync_from_local(Memory) → Firestore merge
-  3. MemoryManager.push_pending_diaries() → flush unsynced
-  4. WriteCoalescer.stop() + flush() → ensure all local state saved
-  5. save_state() → data/.daemon_state.json
+  2. WriteCoalescer.stop() + flush() → ensure all local state saved
+  3. History.save() + Memory.save() → atomic local writes
+  4. save_state() → data/.daemon_state.json
 ```
 
 ### 1.2 Local Storage Files (data/)
 
 | File | Class | Content | Durability |
 |------|-------|---------|------------|
-| `.daemon_memory.json` | `Memory` | 50 key-value facts (seeded from core_brain) | Atomic tmp+replace, .bak |
+| `.daemon_memory.json` | `Memory` | 50 key-value facts (brain defaults seeded locally at boot) | Atomic tmp+replace, .bak |
 | `.daemon_history.json` | `History` | 100 conversation entries | Atomic tmp+replace, .bak |
-| `.daemon_diary.json` | `DiaryStore` | 200 entries + `synced` count | Atomic + creates .bak on first write |
+| `.daemon_diary.json` | `DiaryStore` | 200 entries | Atomic + creates .bak on first write |
 | `.daemon_response_cache.json` | `AutonomousResponseManager` | Single unified ThoughtPool (max 20 items, 4 types) + priorities | Atomic + 7-day TTL |
 | `.daemon_state.json` | `persistence` | mood, interactions, runtime, first_run_done | JSON |
 | `daemon_config.json` | `config` | Nested config: llm/pet/tts/consent sections | JSON |
-| `.daemon_auth.json` | `FirebaseAuth` | uid, email, idToken, refreshToken, expires_at | JSON |
 | `.daemon_{pet_id}.lock` | PID lock | Per-pet single-instance guard | Plain text PID |
 | `codebase_map.json` | `generate_ast_map.py` | AST index of all classes/functions for self-awareness | JSON |
 | `.daemon_thoughts.log` | `PetWindow._log_thought()` | Rotating 1000 lines, keeps 500 | Text (always written) |
@@ -493,7 +479,7 @@ USER INPUT (double-click + type)
        ↓
   _dispatch_structured() → shows bubble, logs thought, updates history
        ↓
-  brain_update → MemoryManager.update_brain() → Firestore
+  brain_update → apply_brain_update() → local Memory.remember()
        ↓
   Memory.remember() → WriteCoalescer.mark_dirty("memory")
 
@@ -517,7 +503,7 @@ AUTONOMOUS TICK (master_tick)
 
 | Decision | Rationale |
 |----------|-----------|
-| **3-tier memory (Firestore → Bridge → Local)** | Offline-first, fast reads, durable writes, graceful degradation |
+| **Local-only memory (JSON stores)** | Fully offline, no accounts; fast reads, durable atomic writes, .bak recovery |
 | **WriteCoalescer (8s batch + atomic)** | Prevents disk thrashing during high-frequency autonomous chatter |
 | **Native OpenCode skill loading** | No prompt inlining; skill always available; versioned with code |
 | **Structured JSON output (schema)** | Eliminates parsing errors; strict contract; no markdown cleanup |
@@ -529,8 +515,7 @@ AUTONOMOUS TICK (master_tick)
 | **Consent matrix (7 tiers)** | Chaos tools (keyboard/mouse/browser/clipboard) gated; -32001 on violation |
 | **Engagement tracker + backoff** | Adaptive silence prevents annoyance; 5 silent → exponential (max 120s) |
 | **PID lock + crash recovery hook** | Single instance per pet_id; flush on crash; .bak fallback on corrupt reads |
-|| **Firebase Auth REST (no Admin SDK)** | Works in PyInstaller --onefile; per-user isolation via Security Rules |
-|| **EmotionProfile registry (Phase 46)** | Declarative dataclass replaces procedural if/elif; 9 profiles with Juice enhancements (heart pupils, comet trails, elastic pop) |
+||| **EmotionProfile registry (Phase 46)** | Declarative dataclass replaces procedural if/elif; 9 profiles with Juice enhancements (heart pupils, comet trails, elastic pop) |
 || **CorrelationIdDefault formatter (Phase 56)** | Subclass of `logging.Formatter` injects correlation_id from `contextvars` into every log record — no filter needed, no KeyError on unset cids |
 || **Correlation IDs on triggers** | `set_correlation_id()` called at entry point of every user input and autonomous trigger — end-to-end traceability through logs |
 || **Structlog JSON (opt-in)** | `json_output: true` in config produces NDJSON with correlation_id, timestamp, module, level — ready for ELK/Loki |
@@ -594,9 +579,6 @@ src/
   memory.py                            # Local JSON key-value fact store
   history.py                           # Local JSON conversation log
   diary_store.py                       # Atomic local diary I/O with .bak
-  memory_manager.py                    # Firebase bridge (brain + diary sync)
-  firebase_crud.py                     # Generic Firestore wrapper, 3-attempt retry
-  firebase_auth.py                     # Firebase Auth REST API
   write_coalescer.py                   # QTimer-based batched flush (8s)
   fsm_bridge.py                        # pyqtSignal relay for MCP → Qt thread
   mcp_server.py                        # In-process JSON-RPC 2.0 MCP server
@@ -610,7 +592,6 @@ src/
   mode_manager.py                      # ModeManager/PetMode — desktop_pet vs coding_assistant, persisted
   llm/ollama_manager.py                # OllamaManager(QObject) — ollama serve lifecycle, non-blocking model warm-up
   llm/ollama_worker.py                 # OllamaWorker(QThread) — stateless local LLM bridge + tool mapping
-  login_dialog.py                      # Persona-infused auth modal
   context_menu.py                      # Right-click menu (6 actions)
   active_window.py                     # Win32 foreground window title
   persistence.py                       # save_state/load_state

@@ -67,12 +67,6 @@ class EventType(Enum):
     MCP_TOOL_CALLED = "mcp_tool_called"
     MCP_TOOL_BLOCKED = "mcp_tool_blocked"
 
-    # Auth Events
-    AUTH_SUCCESS = "auth_success"
-    AUTH_FAILURE = "auth_failure"
-    AUTH_CLEARED = "auth_cleared"
-    TOKEN_REFRESHED = "token_refreshed"
-
     # Affinity Events
     AFFINITY_CHANGED = "affinity_changed"
     AFFINITY_MILESTONE_REACHED = "affinity_milestone_reached"

@@ -139,47 +139,6 @@ def test_drag_clamps_to_screen_bounds(safe_pet_window):
 
 
 @pytest.mark.fast
-def test_firestore_sync_timer_init(safe_pet_window):
-    """Firestore sync timer is created with correct interval and NOT started."""
-    from PyQt6.QtCore import QTimer
-    from src.constants import FIRESTORE_SYNC_INTERVAL_SEC
-    assert isinstance(safe_pet_window._firestore_sync_timer, QTimer)
-    assert safe_pet_window._firestore_sync_timer.interval() == FIRESTORE_SYNC_INTERVAL_SEC * 1000
-    assert not safe_pet_window._firestore_sync_timer.isActive()
-
-
-@pytest.mark.fast
-def test_on_firestore_sync_tick_calls_sync(safe_pet_window):
-    """_on_firestore_sync_tick calls sync_from_local when firebase available."""
-    safe_pet_window._firebase_available = True
-    safe_pet_window._firebase_mem = MagicMock()
-    safe_pet_window._firebase_mem.sync_from_local = MagicMock()
-    safe_pet_window._on_firestore_sync_tick()
-    safe_pet_window._firebase_mem.sync_from_local.assert_called_once_with(safe_pet_window._memory)
-
-
-@pytest.mark.fast
-def test_on_firestore_sync_tick_skipped_no_firebase(safe_pet_window):
-    """_on_firestore_sync_tick returns early when firebase unavailable."""
-    safe_pet_window._firebase_available = False
-    safe_pet_window._firebase_mem = MagicMock()
-    safe_pet_window._firebase_mem.sync_from_local = MagicMock()
-    safe_pet_window._on_firestore_sync_tick()
-    safe_pet_window._firebase_mem.sync_from_local.assert_not_called()
-
-
-@pytest.mark.fast
-def test_firestore_sync_timer_stopped_on_shutdown(safe_pet_window):
-    """Firestore sync timer is stopped during finalize_quit."""
-    safe_pet_window._force_quit = False
-    safe_pet_window._firestore_sync_timer.start()
-    assert safe_pet_window._firestore_sync_timer.isActive()
-    # Directly test _finalize_quit timer stop logic
-    safe_pet_window._firestore_sync_timer.stop()
-    assert not safe_pet_window._firestore_sync_timer.isActive()
-
-
-@pytest.mark.fast
 def test_perimeter_climbing_not_forced_to_falling(safe_pet_window, monkeypatch):
     """Pet climbing a screen side (PERIMETER, above ground) must not be yanked into FALLING."""
     from src.pet_fsm import PetState
@@ -232,31 +191,6 @@ def test_tick_perimeter_climbs_up_side(safe_pet_window):
     safe_pet_window._tick_perimeter()
 
     assert safe_pet_window._pet_y < before  # climbed up
-
-
-@pytest.mark.fast
-def test_firestore_sync_timer_started_after_auth(safe_pet_window):
-    """Timer is started when _on_boot_check_auth sets up Firebase."""
-    with patch("src.firebase_crud.FirebaseCRUD") as mock_crud_cls, \
-         patch("src.ui.pet_window.MemoryManager") as mock_mm:
-        mock_crud = MagicMock()
-        mock_crud.available = True
-        mock_crud_cls.return_value = mock_crud
-        mock_mm_instance = MagicMock()
-        mock_mm_instance.load_current_brain.return_value = {}
-        mock_mm_instance.fetch_all_diary_entries.return_value = []
-        mock_mm.return_value = mock_mm_instance
-        safe_pet_window._auth = MagicMock()
-        safe_pet_window._auth.uid = "test-uid"
-        safe_pet_window._auth.get_valid_token.return_value = "test-token"
-
-        safe_pet_window._firebase_available = False
-        assert not safe_pet_window._firestore_sync_timer.isActive()
-
-        safe_pet_window._on_boot_check_auth()
-
-        assert safe_pet_window._firebase_available is True
-        assert safe_pet_window._firestore_sync_timer.isActive()
 
 
 class TestOllamaSessionFallbackLogic(unittest.TestCase):

@@ -51,10 +51,6 @@
   "window": {
     "monitor": false
   },
-  "firebase": {
-    "project_id": "daemon-87f81",
-    "auth_backend_url": ""
-  },
   "mcp": {
     "host": "127.0.0.1",
     "port": 4097
