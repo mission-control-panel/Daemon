@@ -1,5 +1,61 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-11 — Firebase Removed: Fully Offline Memory/Brain (branch task-5-offline-no-firebase, PR #40)
+
+- User directive superseded the Google sign-in work below: memory + brain are local-only
+  (LLM via opencode/Ollama unchanged). Deleted `firebase_auth.py`, `firebase_crud.py`,
+  `memory_manager.py`, login dialogs, `seed_brain.py`, `firestore.rules`, `firebase.json`;
+  removed auth gate/login from `daemon.py`/`PetWindow`, cloud sync timer and push paths,
+  Firebase config/flatten/secret plumbing, Settings Firebase group, context-menu sign-out,
+  AUTH_* event types, and remote Firestore kNN from `RAGRetriever` (local index only).
+- `WriteCoalescer` lost the `memory_manager` param and cloud-only `brain` flush kind.
+- Offline brain seeding: `PetWindow._seed_local_brain()` fills missing `DEFAULT_BRAIN`
+  fields into local `Memory` at boot (same value conversion the old sync used).
+  Verified live: plain `py daemon.py` boots in 1.6s with no login dialog, logs
+  "Seeded 27 default brain field(s) into local memory".
+- Tests: firebase test files deleted; remaining suites edited. Full run: 905 passed,
+  2 skipped in 34.6s. Diary-compaction time-of-day flake fixed (noon-anchored test
+  timestamps); `test_history_cap_enforced` 18.5s → 0.03s (coalescer like production).
+  Review fixups: `_seed_local_brain` respects the Memory cap (no eviction churn, tested),
+  legacy `firebase` config sections purged on save, plugin field overrides remove the
+  built-in spec from other tiers first.
+  Zero `firebase`/`firestore` mentions remain in `src/`, `tests/`, `daemon.py`, template.
+- Firebase MCP entry in `opencode.json` also removed (zero-Firebase directive);
+  the `daemon-87f81` active project remains set in the local Firebase CLI only (outside repo).
+
+## 2026-12-11 — Google Sign-In, Password Reset, Firestore MCP (SUPERSEDED by entry above)
+
+- `FirebaseAuth`: `send_password_reset()` (direct `accounts:sendOobCode`), `sign_in_with_google()`
+  (stdlib loopback OAuth2 → `accounts:signInWithIdp`), `link_pending_google()` auto-run after
+  password `sign_in` when Google sign-in hit `EMAIL_EXISTS`. Direct mode only;
+  backend mode returns `backend_mode_unsupported`. Client secret via
+  `_SECRET_ENV_MAP` (`GOOGLE_OAUTH_CLIENT_SECRET` env / Credential Manager); client ID is
+  `firebase.google_client_id` in config (template updated). Google button hidden until configured.
+- `LoginDialog`: "Continue with Google" + "Forgot password?" (status label on reset sent);
+  `PetWindow` wires callbacks + error messages.
+- Firebase MCP added to `opencode.json` (`mcp.servers.firebase`, V2 format,
+  `npx -y firebase-tools@latest mcp --only auth,firestore`, startup timeout 120s);
+  active project set to `daemon-87f81` via MCP environment tool (no `.firebaserc` was created).
+- Verified: focused suites 86 passed (auth/dialog/config/brain); app smoke boot OK.
+  Real Google sign-in/reset delivery NOT verified — needs user: enable Google provider in
+  Firebase console, create Desktop OAuth client in Google Cloud (`daemon-87f81`), set
+  `google_client_id` in `data/daemon_config.json` and secret env var.
+- Plan: `docs/superpowers/plans/2026-12-11-google-signin-password-reset-plan.md`.
+
+## 2026-12-11 — Startup Crash Fix (brain schema merge)
+
+- `py daemon.py` crashed at `daemon.py:282` with `KeyError: 'default'`: the plugin
+  brain-field merge treated `load_brain_schema()`'s return (`{"fields": tiered, ...}`)
+  as a flat field dict.
+- Fix: merge plugin fields into `fields["identity"]`, set `BRAIN_SCHEMA` to the tiered
+  fields, and rebuild `_FLAT_BRAIN_SCHEMA` + `DEFAULT_BRAIN` from them (flat view was
+  previously never patched, so `apply_brain_update` would have missed plugin fields).
+- Verified: app boots (PetWindow + MCP :4097 up, PID 2548 at time of writing);
+  `test_brain_schema.py` + `test_brain_schema_dynamic.py` + `test_plugin_system.py`
+  47 passed. Fix left uncommitted in working tree.
+- Known pre-existing warnings on boot: response-cache path contains literal `{pet_id}`;
+  opencode serve :4096 unavailable (app degrades, EventStreamWorker retries).
+
 ## 2026-09-04 — Phase 4/5 Performance and Release Validation
 
 - Phase 4 benchmark: 400/400 deterministic requests completed; p50/p95/p99

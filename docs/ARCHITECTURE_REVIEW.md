@@ -3,6 +3,11 @@
 **Generated:** 2026-06-14
 **Based on:** Complete line-by-line audit of all source files in `/c/Users/ponna/Project/Daemon/src/`
 
+> **Superseded (2026-12-11):** Firebase/Firestore has been removed entirely —
+> memory and brain are local-only with no sign-in. Findings below referencing
+> Firebase sync/auth (##10, ##13, roadmap item 4) are historical only. Current
+> architecture: see `docs/architecture.md` and `AGENTS.md`.
+
 ---
 
 ## Executive Summary

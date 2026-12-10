@@ -1,5 +1,10 @@
 # Future TODOs and Security Gaps
 
+> **Superseded in part (2026-12-11):** Firebase/Firestore has been removed entirely —
+> memory and brain are local-only with no sign-in (PR #40). Items below prescribing
+> Firestore sync, `src/firebase_crud.py`, or cloud backends are historical only.
+> Current architecture: see `docs/architecture.md` and `AGENTS.md`.
+
 ## 0. NEXT PRIORITY: Multi-Layer Interaction Architecture (Desktop & Code)
 
 *Design Spec:* `docs/superpowers/specs/2026-08-22-multi-layer-interaction-architecture-design.md`  

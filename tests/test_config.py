@@ -10,7 +10,6 @@ from src.config import (
     unflatten_config,
     validate_config,
     MissingConfigurationError,
-    firebase_auth_configured,
     _secret_value,
 )
 
@@ -20,21 +19,10 @@ _ORIGINAL_COPY2 = shutil.copy2
 def _get_minimal_valid_cfg():
     return {
         "llm": {"model_id": "test-model", "api_key": "test-key", "server_url": "http://localhost"},
-        "firebase": {"project_id": "test-id", "auth_backend_url": "https://auth.example.test"},
         "user": {}, "pet": {}, "tts": {}, "consent": {}, "window": {}, 
         "mcp": {}, "behavior": {}, "logging": {}, "storage": {},
         "visuals": {}, "triggers": {}
     }
-
-
-@pytest.mark.parametrize("backend_url, expected", [
-    ("", False),
-    ("   ", False),
-    ("https://auth.example.test", True),
-])
-def test_firebase_auth_configured(backend_url, expected):
-    config = {"firebase": {"auth_backend_url": backend_url}}
-    assert firebase_auth_configured(config) is expected
 
 
 @patch("src.config.shutil.copy2")
@@ -109,9 +97,6 @@ def test_flatten_and_unflatten_config():
         },
         "window": {
             "monitor": True
-        },
-        "firebase": {
-            "auth_backend_url": "https://auth.example.test"
         }
     }
 
@@ -121,7 +106,6 @@ def test_flatten_and_unflatten_config():
     assert flat["pet_opacity"] == 0.9
     assert flat["pet_speed_multiplier"] == 1.1
     assert flat["window_monitor"] is True
-    assert flat["FIREBASE_AUTH_BACKEND_URL"] == "https://auth.example.test"
 
     unflattened = unflatten_config(flat)
     assert unflattened["llm"]["model_id"] == "model-1"
@@ -129,7 +113,6 @@ def test_flatten_and_unflatten_config():
     assert unflattened["pet"]["opacity"] == 0.9
     assert unflattened["pet"]["speed_multiplier"] == 1.1
     assert unflattened["window"]["monitor"] is True
-    assert unflattened["firebase"]["auth_backend_url"] == "https://auth.example.test"
 
 def test_validate_config_passes_with_valid_data():
     valid_cfg = _get_minimal_valid_cfg()
@@ -147,28 +130,17 @@ def test_validate_config_raises_on_missing_fields():
     assert "llm.model_id" in msg
     assert "llm.api_key" in msg
 
-def test_validate_config_does_not_require_service_account_file():
-    valid_cfg = _get_minimal_valid_cfg()
-    valid_cfg["firebase"]["credentials_path"] = "missing.json"
-    with patch("os.path.exists", return_value=False), patch("os.access", return_value=True):
-        validate_config(valid_cfg)
-
-
-def test_load_config_ignores_firebase_credentials_in_file_and_uses_environment(tmp_path):
+def test_load_config_ignores_secrets_in_file_and_uses_environment(tmp_path):
     template = Path("assets/daemon_config_template.json")
     config_file = tmp_path / "daemon_config.json"
     file_cfg = json.loads(template.read_text(encoding="utf-8"))
     file_cfg["llm"]["api_key"] = "disk-value"
     file_cfg["llm"]["zen_api_key"] = "disk-value"
-    file_cfg["firebase"]["api_key"] = "disk-value"
-    file_cfg["firebase"]["credentials_path"] = "disk-credentials.json"
-    file_cfg["firebase"]["auth_backend_url"] = "https://disk-auth.example.test"
     file_cfg["ide_bridge"]["token"] = "disk-value"
     config_file.write_text(json.dumps(file_cfg), encoding="utf-8")
 
     env = {
         "OPENCODE_API_KEY": "environment-value",
-        "FIREBASE_AUTH_BACKEND_URL": "https://env-auth.example.test",
     }
     with patch.dict(os.environ, env, clear=True), \
          patch("src.config._CONFIG_PATH", config_file), \
@@ -177,10 +149,18 @@ def test_load_config_ignores_firebase_credentials_in_file_and_uses_environment(t
 
     assert cfg["llm"]["api_key"] == env["OPENCODE_API_KEY"]
     assert cfg["llm"]["zen_api_key"] == ""
-    assert "api_key" not in cfg["firebase"]
-    assert "credentials_path" not in cfg["firebase"]
-    assert cfg["firebase"]["auth_backend_url"] == env["FIREBASE_AUTH_BACKEND_URL"]
     assert cfg["ide_bridge"]["token"] == ""
+
+
+def test_remove_file_secrets_drops_legacy_firebase_section():
+    from src.config import _remove_file_secrets
+    cfg = {
+        "firebase": {"api_key": "plaintext-legacy", "credentials_path": "x.json"},
+        "llm": {"model_id": "m"},
+    }
+    cleaned = _remove_file_secrets(cfg)
+    assert "firebase" not in cleaned
+    assert cleaned["llm"] == {"model_id": "m"}
 
 
 def test_validate_config_requires_runtime_llm_credential():

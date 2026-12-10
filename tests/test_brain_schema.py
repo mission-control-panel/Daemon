@@ -103,11 +103,6 @@ class TestBrainSchemaConsistency:
                     f"Key {key!r}: BRAIN_SCHEMA type {t!r} but DEFAULT_BRAIN value is {type(DEFAULT_BRAIN[key]).__name__}"
                 )
 
-    def test_firebase_constants_importable(self):
-        from src.constants import FIREBASE_PROJECT_ID
-        assert isinstance(FIREBASE_PROJECT_ID, str)
-
-
 class TestApplyBrainUpdateEdgeCases:
     def test_apply_brain_update_empty_dict(self):
         from src.brain_schema import apply_brain_update

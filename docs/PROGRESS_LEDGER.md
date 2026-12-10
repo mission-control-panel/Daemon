@@ -53,6 +53,19 @@
 - **Dependencies**: Task 2 (provides plugin integration points in pet_window.py)
 - **Target**: Dynamic plugin loading, multi-pet support, STT wake word
 
+### Task 5: Remove Firebase — fully offline memory/brain, no sign-in
+- **Plan doc**: none (directive-driven; Google sign-in plan superseded and deleted)
+- **Status**: complete (via PR #40 squash merge, branch `task-5-offline-no-firebase`)
+- **SDD ledger updated**: Yes
+- **Tests**: 905 passed, 2 skipped in 34.6s (gate: green + <50s)
+- **Commits**: PR #40 (single squash commit on master)
+- **Rulings**:
+  - Memory/brain/diary are local JSON only; LLM provider is the only network peer
+  - Brain defaults seeded locally at boot (`_seed_local_brain`); no accounts, no login dialog
+  - Diary-compaction tests made time-of-day invariant (noon-anchored timestamps)
+  - `test_history_cap_enforced` 18.5s → 0.03s (pass coalescer like production)
+  - Historical dated docs (dev-memory log, `memory/archive/*`, dated superpowers plans/specs, `ARCHITECTURE_REVIEW.md` body) retained as history with superseded banners where present-tense
+
 ---
 
 ## Global Constraints (binding authority)
@@ -61,7 +74,7 @@
 - **No DEFAULT_CONFIG**: New config keys require `data/daemon_config.json` update or migration script
 - **PetWindow in tests**: Use `safe_pet_window` fixture; manual init leaks timers/threads
 - **Import Boundaries**: `ui → autonomy → {llm, system}` — no reverse imports
-- **RAG System**: Already complete — do not modify embedding engine, retriever, or Firebase CRUD
+- **RAG System**: Already complete — do not modify embedding engine or retriever. Memory/brain are local-only (Firebase removed 2026-12-11); no sign-in, no cloud sync
 - **God Object**: PetWindow decomposition in progress — BehaviorController extracted (Phase 52)
 
 ---

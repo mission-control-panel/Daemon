@@ -22,7 +22,7 @@ runtime in C++/Rust until profiling proves a measured budget violation.
 
 Reason: current code already has tested FSM, renderer, provider gateway,
 bounded MCP execution, cancellation, observability, atomic persistence, and
-Firebase REST authentication. A rewrite would increase risk without proving
+local-only storage. A rewrite would increase risk without proving
 latency benefit.
 
 ### D2. Make orchestration the next ownership boundary
@@ -41,11 +41,11 @@ must not wait for model inference. The model supplies novelty and complex
 planning, while action authorization and safety policy remain deterministic
 runtime code.
 
-### D4. Keep memory local-first
+### D4. Keep memory local-only
 
-Local atomic stores are available during runtime and offline startup. Firebase
-is an opt-in synchronization adapter, never a boot prerequisite. Cloud sync
-must not receive data unless the user has enabled it and authenticated.
+Local atomic stores are the only memory backend, during runtime and at
+startup. There are no accounts and no cloud sync adapter: memory and brain
+data never leave the machine (the LLM provider is the only network peer).
 
 ### D5. Centralize intrusive actions
 
@@ -82,7 +82,7 @@ Training and evaluation remain separate from the desktop runtime.
 | Local serving | Use Ollama or llama.cpp | Mature model lifecycle and quantization |
 | Provider policy | Keep/build shared gateway | Product-specific fallback and budgets |
 | TTS | Keep current fallback chain and cache | Existing Windows integration |
-| Storage | Keep local stores plus Firebase adapter | Offline and privacy requirements |
+| Storage | Local stores only (no cloud adapter) | Offline and privacy requirements |
 | Plugin isolation | Defer WASM sandbox | Requirements are not stable enough yet |
 | Native rewrite | Defer | Requires profiling evidence and hardware matrix |
 
@@ -143,9 +143,8 @@ Memory boundary ────────────────> LLM orchestrat
 ### Phase 3: Action and memory boundaries, M
 
 - Route all intrusive operations through `ActionLayer`.
-- Introduce a storage protocol over local and Firebase implementations.
-- Test offline boot, crash recovery, account switching, and cloud-disabled
-  operation.
+- Introduce a storage protocol over the local implementation.
+- Test offline boot, crash recovery, and fully offline operation.
 
 **Done:** feature code cannot bypass authorization or storage contracts.
 
@@ -162,7 +161,6 @@ Memory boundary ────────────────> LLM orchestrat
 ### Phase 5: Release hardening, M
 
 - Run package archive inspection and clean first-launch/restart tests.
-- Run Firebase Emulator rules tests.
 - Test provider failure, recovery, cancellation, and rollback.
 - Run full test suite under the repository's 50-second gate.
 
