@@ -15,33 +15,6 @@ def test_offline_retrieval_ranks_local_records():
     assert results[0]["score"] > 0
 
 
-def test_online_retrieval_uses_firestore():
-    class CRUD:
-        available = True
-
-        def find_nearest_vector(self, collection, vector, **kwargs):
-            assert collection == "memories"
-            return [{"id": "remote", "content": "cloud result"}]
-
-    retriever = RAGRetriever(EmbeddingEngine(dimension=8), crud=CRUD())
-    assert retriever.retrieve("hello") == [{"id": "remote", "content": "cloud result"}]
-
-
-def test_remote_retrieval_failure_falls_back_to_local_records():
-    class CRUD:
-        available = True
-
-        def find_nearest_vector(self, *args, **kwargs):
-            raise OSError("Firestore unavailable")
-
-    retriever = RAGRetriever(
-        EmbeddingEngine(dimension=8),
-        crud=CRUD(),
-        records=[{"id": "local", "content": "hello world"}],
-    )
-    assert retriever.retrieve("hello")[0]["id"] == "local"
-
-
 def test_retrieval_logs_backend_and_result_count(caplog):
     import logging
 

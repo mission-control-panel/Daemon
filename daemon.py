@@ -11,7 +11,7 @@ from pathlib import Path
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import QTimer
 from src.constants import STORAGE_DIR, DEBUG, MAX_RESPONSE_CHARS
-from src.config import DEFAULT_SERVER_URL, firebase_auth_configured
+from src.config import DEFAULT_SERVER_URL
 
 def _resolve_skill_path(pet_id: str) -> Path:
     """Resolve the SKILL.md path for a given pet_id, falling back to kenny if not found."""
@@ -80,29 +80,6 @@ def _emergency_flush(window: "PetWindow | None" = None) -> None:
             window._history.save()
     except Exception:
         pass
-    try:
-        if hasattr(window, '_firebase_mem') and window._firebase_mem and hasattr(window, '_memory'):
-            window._firebase_mem.sync_from_local(window._memory)
-    except Exception:
-        pass
-
-
-def _firebase_sync_retry(fn, label):
-    """Retry a firebase sync call 3 times with 0.5s backoff.
-
-    Logs each attempt at INFO, final failure at WARNING. Never raises.
-    """
-    for attempt in range(1, 4):
-        try:
-            logger.info("Firestore sync [%s] attempt %d/3", label, attempt)
-            fn()
-            return
-        except Exception as e:
-            if attempt < 3:
-                logger.debug("Firestore sync [%s] attempt %d/3 failed: %s", label, attempt, e)
-                time.sleep(0.5)
-            else:
-                logger.warning("Firestore sync [%s] failed after 3 attempts: %s", label, e)
 
 
 def _ensure_ffmpeg_on_path():
@@ -192,8 +169,8 @@ def main() -> None:
         logger.warning("Configuration incomplete; pet will start and open Connectivity settings: %s", e)
     flat_cfg = flatten_config(cfg)
     storage_keys = {"MEMORY_PATH", "HISTORY_PATH", "DIARY_PATH", "STATE_PATH",
-                    "AUTH_TOKEN_PATH", "RESPONSE_CACHE_PATH", "THOUGHTS_LOG_PATH",
-                    "CONFIG_PATH", "FIREBASE_CREDENTIALS_PATH"}
+                    "RESPONSE_CACHE_PATH", "THOUGHTS_LOG_PATH",
+                    "CONFIG_PATH"}
     project_root = os.path.abspath(os.path.dirname(__file__))
     for key, val in flat_cfg.items():
         if hasattr(constants, key):
@@ -212,7 +189,6 @@ def main() -> None:
     parser.add_argument("--debug", action="store_true", help="Run the application with DEBUG logging")
     parser.add_argument("--verbose", action="store_true", help="Enable verbose DEBUG logging")
     parser.add_argument("--no-opencode", action="store_true", help="Disable opencode integration")
-    parser.add_argument("--no-auth", action="store_true", help="Disable Firebase auth login")
     parser.add_argument("--pet-id", type=str, default=None, help="Pet persona ID (default: kenny)")
     args = parser.parse_args()
 
@@ -272,14 +248,29 @@ def main() -> None:
     plugin_manager.load_all()
     apply_plugin_profiles(plugin_registry)
 
-    # Merge plugin-contributed brain fields into loaded schema
+    # Merge plugin-contributed brain fields into loaded schema.
+    # load_brain_schema() returns {"fields": {tier: {field: spec}}, "tier_order": [...]},
+    # so plugin fields go into a tier (identity fallback, as in load_brain_schema),
+    # then the flat view / defaults are rebuilt from the tiered fields.
     from src.brain_schema import load_brain_schema
     _loaded_schema = load_brain_schema()
-    _loaded_schema.update(plugin_registry.get_brain_fields())
-    # Patch module-level BRAIN_SCHEMA so apply_brain_update sees new fields
+    _plugin_fields = plugin_registry.get_brain_fields()
+    # A plugin field overriding a built-in must not leave the original in
+    # another tier: the flat rebuild below iterates tiers in order, so a
+    # leftover later-tier spec would silently win over the plugin's.
+    for _tier_specs in _loaded_schema["fields"].values():
+        for _fname in _plugin_fields:
+            _tier_specs.pop(_fname, None)
+    _loaded_schema["fields"]["identity"].update(_plugin_fields)
+    # Patch module-level schema so apply_brain_update sees new fields
     import src.brain_schema as _bs
-    _bs.BRAIN_SCHEMA = _loaded_schema
-    _bs.DEFAULT_BRAIN = {k: v["default"] for k, v in _loaded_schema.items()}
+    _bs.BRAIN_SCHEMA = _loaded_schema["fields"]
+    _bs._FLAT_BRAIN_SCHEMA = {
+        field: spec
+        for tier_specs in _bs.BRAIN_SCHEMA.values()
+        for field, spec in tier_specs.items()
+    }
+    _bs.DEFAULT_BRAIN = {k: v["default"] for k, v in _bs._FLAT_BRAIN_SCHEMA.items()}
 
     logger.info("Loaded %d plugin(s)", len(plugin_manager.loaded_plugins))
 
@@ -328,31 +319,10 @@ def main() -> None:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
 
-    # ── Firebase Auth gate ────────────────────────────────────────────────
-    # An absent backend is an intentional local-only configuration. Do not
-    # load stale refresh tokens or open a login dialog that cannot succeed.
-    auth_backend_configured = firebase_auth_configured(cfg)
-    if not args.no_auth and auth_backend_configured:
-        from src.firebase_auth import FirebaseAuth
-
-        auth = FirebaseAuth()
-        fresh_login = not auth.load()
-
-        if not fresh_login and not auth.get_valid_token():
-            logger.warning("Token refresh failed — showing login dialog")
-            fresh_login = True  # Will show login dialog on boot
-    else:
-        auth = None
-        fresh_login = False
-        if not args.no_auth and not auth_backend_configured:
-            logger.info("Firebase auth is not configured; running local-only mode")
-
     window = PetWindow(
         opencode_enabled=not args.no_opencode,
         skill_ready=True,
         initial_state=state,
-        auth=auth,
-        fresh_login=fresh_login,
         pet_id=pet_id,
         plugin_registry=plugin_registry,
     )
@@ -404,22 +374,7 @@ def main() -> None:
 
     elapsed = int(time.monotonic() - start_time)
 
-    window._log_data_state("Pre-Sync")
-    if window._firebase_mem:
-        _firebase_sync_retry(
-            lambda: window._firebase_mem.sync_from_local(window._memory),
-            "sync_from_local"
-        )
-        diary_entries = window._diary_store.get_entries()
-        diary_texts = [e.get("content", "") for e in diary_entries]
-        existing = window._diary_store.read()
-        diary_synced = existing.get("synced", 0) if existing else 0
-        _firebase_sync_retry(
-            lambda: window._firebase_mem.push_pending_diaries(
-                window._diary_store, diary_texts, diary_synced,
-            ),
-            "push_pending_diaries"
-        )
+    window._log_data_state("Shutdown")
     window._history.save()
     window._memory.save()
 

@@ -39,7 +39,6 @@ CODE_ANALYSIS_SCHEMA = {
 BUBBLE_QUEUE_TTL_SECS = 25
 HISTORY_MAX_ENTRIES = 2000
 DEBUG: bool = False
-FIRESTORE_SYNC_INTERVAL_SEC = 300
 BUBBLE_MAX_CHARS = 400
 
 # Bubble + typewriter config (overridden at runtime by daemon_config.json)

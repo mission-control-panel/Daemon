@@ -22,7 +22,6 @@ def _make_coalescer(
     tmp_path,
     memory=None,
     history=None,
-    memory_manager=None,
     diary_entries=None,
     diary_store=None,
     flush_sec=8.0,
@@ -32,15 +31,12 @@ def _make_coalescer(
         memory = _make_memory(tmp_path)
     if history is None:
         history = _make_history(tmp_path)
-    if memory_manager is None:
-        memory_manager = MagicMock()
     if diary_entries is None:
         diary_entries = []
-    
+
     return WriteCoalescer(
         memory=memory,
         history=history,
-        memory_manager=memory_manager,
         diary_store=diary_store,
         flush_sec=flush_sec,
     )
@@ -108,18 +104,6 @@ def test_flush_writes_dirty_diary(qapp, tmp_path):
     diary_store.write.assert_called_once_with(diary_entries, 0)
 
 
-def test_flush_retries_pending_writes_on_brain_flag():
-    from src.write_coalescer import WriteCoalescer
-    wc = WriteCoalescer(
-        memory=MagicMock(), history=MagicMock(),
-        memory_manager=MagicMock(),
-    )
-    wc.mark_dirty("brain")
-    wc.flush()
-    wc._memory_manager.retry_pending_writes.assert_called_once()
-    assert wc._dirty["brain"] is False
-
-
 def test_flush_handles_independent_failures(qapp, tmp_path):
     mem = MagicMock()
     mem.save.side_effect = Exception("memory write failed")
@@ -179,13 +163,12 @@ class TestWriteCoalescerEdgeCases:
     def test_mark_dirty_multiple_flags(self, qapp, tmp_path):
         mem = _make_memory(tmp_path)
         hist = _make_history(tmp_path)
-        mgr = MagicMock()
         diary_store = MagicMock()
         diary_store.read.return_value = None
         diary_store.get_entries.return_value = []
         c = _make_coalescer(tmp_path, memory=mem, history=hist,
-                            memory_manager=mgr, diary_store=diary_store)
-        for flag in ("memory", "history", "diary", "brain"):
+                            diary_store=diary_store)
+        for flag in ("memory", "history", "diary"):
             c.mark_dirty(flag)
         mem.remember("k", "v")
         hist.add_entry("a", "b", "idle")
@@ -193,13 +176,11 @@ class TestWriteCoalescerEdgeCases:
         assert c._dirty["memory"] is False
         assert c._dirty["history"] is False
         assert c._dirty["diary"] is False
-        assert c._dirty["brain"] is False
 
     def test_flush_without_diary_store(self, qapp, tmp_path):
         from src.write_coalescer import WriteCoalescer
         c = WriteCoalescer(
             memory=MagicMock(), history=MagicMock(),
-            memory_manager=MagicMock(),
             diary_store=None,
         )
         c.mark_dirty("diary")
@@ -209,7 +190,6 @@ class TestWriteCoalescerEdgeCases:
         from src.write_coalescer import WriteCoalescer
         c = WriteCoalescer(
             memory=MagicMock(), history=MagicMock(),
-            memory_manager=MagicMock(),
             diary_store=None,
         )
         assert c._diary_store is None
@@ -218,7 +198,6 @@ class TestWriteCoalescerEdgeCases:
         from src.write_coalescer import WriteCoalescer
         c = WriteCoalescer(
             memory=MagicMock(), history=MagicMock(),
-            memory_manager=MagicMock(),
         )
         c.start()
         c.stop()
@@ -234,7 +213,6 @@ class TestWriteCoalescerEdgeCases:
         diary_store.get_entries.return_value = []
         c = WriteCoalescer(
             memory=MagicMock(), history=MagicMock(),
-            memory_manager=MagicMock(),
             diary_store=diary_store,
         )
         c.mark_dirty("diary")
@@ -248,7 +226,6 @@ class TestWriteCoalescerEdgeCases:
         diary_store.get_entries.return_value = []
         c = WriteCoalescer(
             memory=MagicMock(), history=MagicMock(),
-            memory_manager=MagicMock(),
             diary_store=diary_store,
         )
         c.mark_dirty("diary")

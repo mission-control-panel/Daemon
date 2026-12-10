@@ -17,7 +17,6 @@ from PyQt6.QtCore import QTimer
 if TYPE_CHECKING:
     from src.memory import Memory
     from src.history import History
-    from src.memory_manager import MemoryManager
     from src.diary_store import DiaryStore
 
 
@@ -26,14 +25,12 @@ class WriteCoalescer:
         self,
         memory: "Memory",
         history: "History",
-        memory_manager: "MemoryManager",
         diary_store: "DiaryStore | None" = None,
         flush_sec: float = 8.0,
         parent: "QObject | None" = None,
     ) -> None:
         self._memory = memory
         self._history = history
-        self._memory_manager = memory_manager
         self._diary_store = diary_store
         self._flush_sec = flush_sec
         self._parent = parent
@@ -43,7 +40,6 @@ class WriteCoalescer:
             "history": False,
             "diary": False,
             "response_cache": False,
-            "brain": False,
         }
 
     def mark_dirty(self, kind: str) -> None:
@@ -52,7 +48,7 @@ class WriteCoalescer:
         self._dirty[kind] = True
 
     def flush(self) -> None:
-        for kind in ("memory", "history", "diary", "response_cache", "brain"):
+        for kind in ("memory", "history", "diary", "response_cache"):
             if not self._dirty.get(kind):
                 continue
             try:
@@ -64,8 +60,6 @@ class WriteCoalescer:
                     self._flush_diary()
                 elif kind == "response_cache":
                     pass
-                elif kind == "brain":
-                    self._memory_manager.retry_pending_writes()
             except Exception as e:
                 logging.warning(f"[WriteCoalescer] {kind} flush failed: {e}")
             finally:

@@ -283,10 +283,13 @@ def test_history_storage_backend_interface(tmp_path):
 
 def test_history_cap_enforced(tmp_path):
     """add_entry must not allow more than HISTORY_MAX_ENTRIES items."""
+    from unittest.mock import MagicMock
     from src.history import History
     from src.constants import HISTORY_MAX_ENTRIES
     path = str(tmp_path / "hist_cap.json")
-    h = History(path=path)
+    # Mirror production wiring (coalescer set): without it every add_entry
+    # rewrites the whole file, making this test O(n^2) disk IO (~18s).
+    h = History(path=path, coalescer=MagicMock())
     for i in range(HISTORY_MAX_ENTRIES + 20):
         h.add_entry(f"user {i}", f"assistant {i}", "idle")
     # Should be capped at HISTORY_MAX_ENTRIES

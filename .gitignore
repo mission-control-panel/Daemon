@@ -41,7 +41,6 @@ fix_*.py
 
 # Secrets and local credentials
 .env
-assets/firebase-credentials.json
 
 # Logs
 logs/
