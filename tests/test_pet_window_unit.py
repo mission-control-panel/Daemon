@@ -223,6 +223,18 @@ class TestOllamaSessionFallbackLogic(unittest.TestCase):
         assert self._effective_provider("ollama", result) == "ollama"
 
 
+def test_mode_manager_set_mode_silent_skips_callbacks():
+    """Settings applies mode silently: the registered callback performs a
+    shutdown sequence and must not fire from a settings save."""
+    from src.ui.mode_manager import ModeManager, PetMode
+    mm = ModeManager()
+    fired = []
+    mm.on_mode_changed(lambda old, new: fired.append((old, new)))
+    mm.set_mode_silent(PetMode.CODING_ASSISTANT)
+    assert mm.is_coding_mode()
+    assert fired == []
+
+
 def _seed_stub(tmp_path, prefill: dict[str, str]):
     from src.memory import Memory
     from src.ui.pet_window import PetWindow

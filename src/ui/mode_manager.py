@@ -43,6 +43,19 @@ class ModeManager:
             except Exception:
                 logger.exception("ModeManager callback raised")
 
+    def set_mode_silent(self, mode: PetMode) -> None:
+        """Set mode without firing callbacks.
+
+        PetWindow's registered callback performs a full shutdown sequence, so
+        Settings must apply the new mode itself (behavior flag + persist)
+        instead of going through set_mode.
+        """
+        if mode == self._mode:
+            return
+        old = self._mode
+        self._mode = mode
+        logger.info("Pet mode: %s -> %s (silent)", old.value, mode.value)
+
     def toggle(self) -> PetMode:
         new = (PetMode.CODING_ASSISTANT
                if self._mode == PetMode.DESKTOP_PET

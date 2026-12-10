@@ -36,8 +36,6 @@ class SettingsDialog(QDialog):
                  allow_keyboard_injection: bool = False,
                  allow_window_management: bool = False,
                  feature_pet_interaction: bool = True,
-                 feature_activity_tracking: bool = True,
-                 feature_autonomous_behavior: bool = True,
                  feature_memory_sync: bool = True,
                  feature_code_intelligence: bool = True,
                  feature_desktop_interaction: bool = True,
@@ -114,6 +112,7 @@ class SettingsDialog(QDialog):
 
         self._voice_checkbox = QCheckBox("Enable voice responses")
         self._voice_checkbox.setChecked(tts_enabled)
+        self._voice_checkbox.toggled.connect(self.value_changed.emit)
         tab2_layout.addWidget(self._voice_checkbox)
 
         self._rate_slider = self._make_rate_row(tab2_layout, tts_rate)
@@ -141,14 +140,12 @@ class SettingsDialog(QDialog):
         # --- Tab 3: Capabilities and boundaries ---
         tab3 = QWidget()
         tab3_layout = QVBoxLayout(tab3)
-        tab3_layout.addWidget(QLabel("Choose capabilities to enable. All are enabled by default."))
+        tab3_layout.addWidget(QLabel("Feature toggles and consent gates apply to MCP tool calls. Changes take effect on save."))
 
         feature_groups = (
             ("Core pet interaction", "feature_pet_interaction", feature_pet_interaction),
-            ("System activity awareness", "feature_activity_tracking", feature_activity_tracking),
-            ("Autonomous behavior and thoughts", "feature_autonomous_behavior", feature_autonomous_behavior),
-            ("Local memory access", "feature_memory_sync", feature_memory_sync),
-            ("Code intelligence (file watcher and LSP)", "feature_code_intelligence", feature_code_intelligence),
+            ("Semantic memory search", "feature_memory_sync", feature_memory_sync),
+            ("Code intelligence (LSP diagnostics)", "feature_code_intelligence", feature_code_intelligence),
             ("Desktop interaction (UIA and vision)", "feature_desktop_interaction", feature_desktop_interaction),
         )
         self._feature_checkboxes = {}
@@ -168,31 +165,31 @@ class SettingsDialog(QDialog):
         self._cb_intrusive_animations.setChecked(allow_intrusive_animations)
         self._cb_intrusive_animations.toggled.connect(self.value_changed.emit)
         tier1_layout.addWidget(self._cb_intrusive_animations)
-        self._cb_audio_disruptions = QCheckBox("Allow audio disruptions")
-        self._cb_audio_disruptions.setChecked(allow_audio_disruptions)
-        self._cb_audio_disruptions.toggled.connect(self.value_changed.emit)
-        tier1_layout.addWidget(self._cb_audio_disruptions)
         tab3_layout.addWidget(tier1)
 
         tier2 = QGroupBox("Tier 2: Workflow Interference (Medium Risk)")
         tier2_layout = QVBoxLayout(tier2)
+        self._cb_audio_disruptions = QCheckBox("Allow audio disruptions")
+        self._cb_audio_disruptions.setChecked(allow_audio_disruptions)
+        self._cb_audio_disruptions.toggled.connect(self.value_changed.emit)
+        tier2_layout.addWidget(self._cb_audio_disruptions)
         self._cb_browser_redirection = QCheckBox("Allow browser redirection")
         self._cb_browser_redirection.setChecked(allow_browser_redirection)
         self._cb_browser_redirection.toggled.connect(self.value_changed.emit)
         tier2_layout.addWidget(self._cb_browser_redirection)
-        self._cb_clipboard_hijacking = QCheckBox("Allow clipboard hijacking")
-        self._cb_clipboard_hijacking.setChecked(allow_clipboard_hijacking)
-        self._cb_clipboard_hijacking.toggled.connect(self.value_changed.emit)
-        tier2_layout.addWidget(self._cb_clipboard_hijacking)
-        self._cb_mouse_interference = QCheckBox("Allow mouse interference")
-        self._cb_mouse_interference.setChecked(allow_mouse_interference)
-        self._cb_mouse_interference.toggled.connect(self.value_changed.emit)
-        tier2_layout.addWidget(self._cb_mouse_interference)
         tab3_layout.addWidget(tier2)
 
         tier3 = QGroupBox("Tier 3: OS Write Access (High Risk - EXPERIMENTAL)")
         tier3.setStyleSheet("QGroupBox { color: #ff4444; font-weight: bold; }")
         tier3_layout = QVBoxLayout(tier3)
+        self._cb_clipboard_hijacking = QCheckBox("Allow clipboard hijacking")
+        self._cb_clipboard_hijacking.setChecked(allow_clipboard_hijacking)
+        self._cb_clipboard_hijacking.toggled.connect(self.value_changed.emit)
+        tier3_layout.addWidget(self._cb_clipboard_hijacking)
+        self._cb_mouse_interference = QCheckBox("Allow mouse interference")
+        self._cb_mouse_interference.setChecked(allow_mouse_interference)
+        self._cb_mouse_interference.toggled.connect(self.value_changed.emit)
+        tier3_layout.addWidget(self._cb_mouse_interference)
         self._cb_keyboard_injection = QCheckBox("Allow keyboard injection")
         self._cb_keyboard_injection.setChecked(allow_keyboard_injection)
         self._cb_keyboard_injection.toggled.connect(self.value_changed.emit)
@@ -246,6 +243,7 @@ class SettingsDialog(QDialog):
         ol_layout = QVBoxLayout(self._ollama_widget)
         ol_layout.setContentsMargins(0, 0, 0, 0)
         self._ollama_url_edit = QLineEdit(ollama_url)
+        self._ollama_url_edit.textChanged.connect(self.value_changed.emit)
 
         model_row = QHBoxLayout()
         model_row.addWidget(QLabel("Model:"))

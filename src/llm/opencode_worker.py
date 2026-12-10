@@ -94,7 +94,7 @@ class OpencodeWorker(QThread):
         self._started_at = time.monotonic()
 
         # Config — local opencode serve URL for session management
-        self._server_url = DEFAULT_SERVER_URL
+        self._server_url = (config_get("llm.server_url") or DEFAULT_SERVER_URL).rstrip("/")
         timeout = int(config_get("llm.timeout_sec") or 30)
         self._post_timeout = min(timeout, 60)
         # Refill operations get a longer timeout
