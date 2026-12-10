@@ -27,7 +27,7 @@ class PetContextMenu(QMenu):
 
         logger.debug("Context menu created")
 
-        self._pin_action = self.addAction("📌 Pin to Screen", lambda: self.signals.pin_toggle.emit())
+        self._pin_action = self.addAction("📌 Pin to Screen", lambda checked=False: self.signals.pin_toggle.emit())
         self._pin_action.setCheckable(True)
         
         self._sleep_action = self.addAction("💤 Force Sleep", lambda checked: self.signals.sleep_toggle.emit(checked))
@@ -50,20 +50,12 @@ class PetContextMenu(QMenu):
 
         observability = self.addMenu("📊 Observability ▸")
         observability.addAction(
-            "Open Grafana Dashboard",
-            lambda: self.signals.observability_requested.emit("http://127.0.0.1:3000"),
-        )
-        observability.addAction(
-            "Open Prometheus",
-            lambda: self.signals.observability_requested.emit("http://127.0.0.1:9090"),
-        )
-        observability.addAction(
             "Open Daemon Metrics",
             lambda: self.signals.observability_requested.emit("http://127.0.0.1:4097/metrics"),
         )
         observability.addAction(
-            "Open Prometheus Alerts",
-            lambda: self.signals.observability_requested.emit("http://127.0.0.1:9090/alerts"),
+            "Open Daemon Health",
+            lambda: self.signals.observability_requested.emit("http://127.0.0.1:4097/health"),
         )
         
         self.addSeparator()

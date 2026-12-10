@@ -1,13 +1,14 @@
 """src/llm/opencode_worker.py — Stateless burst LLM execution coordinator.
 
-Every call creates a fresh ephemeral OpenCode session (POST /session → message
-→ DELETE /session), carrying the full XML context payload every time.
+Every call creates a fresh ephemeral OpenCode v2 session (POST /api/session →
+/prompt → poll messages → DELETE), carrying the full XML context payload every time.
 Zero SQLite accumulation in opencode serve.
 """
 from __future__ import annotations
 
 import json
 import logging
+import re
 import warnings
 import time
 import threading
@@ -18,6 +19,7 @@ import requests
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from src.config import config_get, DEFAULT_SERVER_URL
+from src.opencode_serve_manager import server_auth_headers, session_model_payload
 from src.observability import (
     RequestTiming, record_request_phase, record_llm_fallback,
     record_request_cancellation,
@@ -25,6 +27,11 @@ from src.observability import (
 from src.log_context import correlation_scope
 
 logger = logging.getLogger(__name__)
+
+
+def _strip_trailing_commas(text: str) -> str:
+    """Remove commas immediately before }/] — common free-model JSON sloppiness."""
+    return re.sub(r",(\s*[}\]])", r"\1", text)
 
 warnings.filterwarnings("ignore", category=DeprecationWarning, module="src.llm.opencode_worker")
 
@@ -125,7 +132,8 @@ class OpencodeWorker(QThread):
         if session_id:
             try:
                 requests.post(
-                    f"{self._server_url}/session/{session_id}/abort",
+                    f"{self._server_url}/api/session/{session_id}/interrupt",
+                    headers=server_auth_headers(),
                     timeout=2,
                 )
             except Exception:
@@ -219,17 +227,24 @@ class OpencodeWorker(QThread):
             if session_id:
                 self._using_managed_session = True
                 return session_id
+        payload: dict = {}
+        model = session_model_payload(config_get("llm.model_id"))
+        if model:
+            payload["model"] = model
         try:
             resp = requests.post(
-                f"{self._server_url}/session",
-                json={},
+                f"{self._server_url}/api/session",
+                json=payload,
+                headers=server_auth_headers(),
                 timeout=10,
             )
             if resp.status_code >= 400:
                 logger.warning("create_session failed: HTTP %s", resp.status_code)
                 return None
             data = resp.json()
-            sid = data.get("id") or data.get("session_id")
+            # v2 wraps payloads: {data: {id, ...}}; v1 returned the object directly.
+            inner = data.get("data") if isinstance(data, dict) else None
+            sid = (inner or {}).get("id") or data.get("id") or data.get("session_id")
             if not sid:
                 logger.warning("create_session returned no id (HTTP %s)", resp.status_code)
                 return None
@@ -263,38 +278,143 @@ class OpencodeWorker(QThread):
         return out
 
     def _post_message(self, session_id: str, payload_text: str) -> str:
-        """POST a message and extract its final text response."""
+        """POST a v2 prompt and poll for the completed assistant reply.
+
+        opencode v2's prompt endpoint is asynchronous: it queues a user
+        inbox item and returns an ack (no assistant text). The reply lands
+        as an assistant message readable via GET /api/session/{id}/message;
+        poll until its time.completed is set or the post timeout elapses.
+        """
         if self._abort:
             return ""
         self._ensure_tools()
-        payload = {"parts": [{"type": "text", "text": payload_text}]}
         if self._tools:
-            payload["tools"] = self._to_opencode_tools(self._tools)
+            logger.debug("opencode v2 prompt API has no inline tools; opencode runs MCP tools itself")
+        sent_ms = int(time.time() * 1000) - 1000  # tolerance for clock skew
         try:
             resp = requests.post(
-                f"{self._server_url}/session/{session_id}/message",
-                json=payload,
-                timeout=self._post_timeout,
+                f"{self._server_url}/api/session/{session_id}/prompt",
+                json={"text": payload_text},
+                headers=server_auth_headers(),
+                timeout=15,
             )
             if resp.status_code >= 400:
-                logger.warning("post_message failed: HTTP %s", resp.status_code)
+                logger.warning("post_prompt failed: HTTP %s", resp.status_code)
                 return ""
-            data = resp.json()
-            if self._forward_tools:
-                self._forward_tool_calls(data)
-            for part in data.get("parts", []):
-                if isinstance(part, dict) and part.get("type") == "text":
-                    text = part.get("text", "")
-                    if text:
-                        return text
-            return data.get("text") or data.get("content", "")
         except requests.exceptions.Timeout:
-            logger.warning("post_message timed out after %ss", self._post_timeout)
+            logger.warning("post_prompt timed out after %ss", self._post_timeout)
             self._timed_out = True
             return ""
         except Exception as exc:
-            logger.warning("post_message exception (%s)", type(exc).__name__)
+            logger.warning("post_prompt exception (%s)", type(exc).__name__)
             return ""
+
+        deadline = time.monotonic() + self._post_timeout
+        waited = False
+        if not self._abort:
+            waited = self._wait_for_idle(session_id, max(1.0, deadline - time.monotonic()))
+        # Accept text only once the latest assistant step is completed AND
+        # the joined text is unchanged across two polls. /wait alone is not
+        # proof of completion (it can return between steps), and with a
+        # reused session a previous turn's completed item must never count —
+        # hence the sent_ms filter in _poll_assistant_text.
+        last_text = ""
+        stable_polls = 0
+        finished_empty = False
+        while time.monotonic() < deadline and not self._abort:
+            text, complete = self._poll_assistant_text(session_id, sent_ms)
+            if text and text == last_text:
+                stable_polls += 1
+            elif text:
+                last_text = text
+                stable_polls = 0
+            if text and complete and stable_polls >= 2:
+                return text
+            if complete and not text:
+                finished_empty = True
+                break
+            time.sleep(0.5)
+        if finished_empty:
+            logger.debug("post_prompt turn finished with no assistant text (tool-only/empty reply)")
+            return ""
+        if not self._abort:
+            logger.warning("post_prompt timed out waiting for assistant reply after %ss", self._post_timeout)
+            self._timed_out = True
+        return ""
+
+    def _wait_for_idle(self, session_id: str, timeout_sec: float) -> bool:
+        """Block until the v2 session goes idle (204), in short chunks.
+
+        Chunked so abort() stays responsive even if the server never
+        answers: each chunk is at most 5s and re-checks the abort flag.
+        """
+        end = time.monotonic() + timeout_sec
+        while not self._abort and time.monotonic() < end:
+            try:
+                resp = requests.post(
+                    f"{self._server_url}/api/experimental/session/{session_id}/wait",
+                    json={},
+                    headers=server_auth_headers(),
+                    timeout=min(5.0, max(0.5, end - time.monotonic())),
+                )
+            except requests.exceptions.Timeout:
+                continue
+            except Exception as exc:
+                logger.debug("wait_for_idle failed (%s); falling back to polling", type(exc).__name__)
+                return False
+            if resp.status_code in (200, 204):
+                return True
+            if resp.status_code >= 400:
+                return False
+        return False
+
+    def _poll_assistant_text(self, session_id: str, sent_ms: int = 0) -> tuple[str, bool]:
+        """Join this turn's assistant steps; complete when the latest finished.
+
+        A v2 turn is multiple assistant steps (preamble fragments complete
+        one-by-one while later steps still run), so a single completed item
+        is not the turn's end. Items created before sent_ms (previous turns
+        of a reused session) are ignored.
+        """
+        try:
+            resp = requests.get(
+                f"{self._server_url}/api/session/{session_id}/message",
+                params={"limit": 20},
+                headers=server_auth_headers(),
+                timeout=5,
+            )
+            if resp.status_code >= 400:
+                logger.debug("poll_messages failed: HTTP %s", resp.status_code)
+                return "", False
+            data = resp.json()
+        except Exception:
+            return "", False
+        items = data.get("data") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            return "", False
+        assistants = [
+            m for m in items
+            if isinstance(m, dict) and (m.get("type") or m.get("role")) == "assistant"
+            and not (
+                sent_ms
+                and (m.get("time") or {}).get("created")
+                and m["time"]["created"] < sent_ms
+            )
+        ]
+        if not assistants:
+            return "", False
+        assistants.sort(key=lambda m: (m.get("time") or {}).get("created", 0))
+        chunks: list[str] = []
+        for item in assistants:
+            parts = item.get("content") or item.get("parts") or []
+            chunks.extend(
+                part.get("text", "")
+                for part in parts
+                if isinstance(part, dict) and part.get("type") == "text"
+            )
+        latest = assistants[-1]
+        complete = bool(isinstance(latest.get("time"), dict) and latest["time"].get("completed"))
+        return "".join(chunks), complete
 
     def _post_message_streaming(self, session_id: str, payload_text: str) -> str:
         """Use global SSE events when available; retain final POST fallback."""
@@ -320,8 +440,8 @@ class OpencodeWorker(QThread):
         response = None
         try:
             response = requests.get(
-                f"{self._server_url}/global/event",
-                headers={"Accept": "text/event-stream"},
+                f"{self._server_url}/api/event",
+                headers={"Accept": "text/event-stream", **server_auth_headers()},
                 stream=True, timeout=(2, 1),
             )
             self._stream_response = response
@@ -371,17 +491,30 @@ class OpencodeWorker(QThread):
         event_session = part.get("sessionID") or props.get("sessionID")
         if event_session and event_session != session_id:
             return
-        if part.get("type") not in (None, "text"):
+        etype = event.get("type", "")
+        if etype == "session.text.ended":
+            full = part.get("text") or props.get("text") or ""
+            if isinstance(full, str) and full:
+                self._stream_text = full
+        elif etype == "session.text.delta":
+            delta = part.get("delta") or props.get("delta") or ""
+            if isinstance(delta, str) and delta:
+                self._stream_text += delta
+        elif etype and etype != "message.part.updated":
+            # reasoning/tool/other deltas must not leak into partial dialogue
             return
-        text = part.get("text") or part.get("delta") or part.get("content")
-        if not isinstance(text, str) or not text:
-            return
-        if part.get("delta") is not None:
-            self._stream_text += text
-        elif text.startswith(self._stream_text):
-            self._stream_text = text
         else:
-            self._stream_text += text
+            if part.get("type") not in (None, "text"):
+                return
+            text = part.get("text") or part.get("delta") or part.get("content")
+            if not isinstance(text, str) or not text:
+                return
+            if part.get("delta") is not None:
+                self._stream_text += text
+            elif text.startswith(self._stream_text):
+                self._stream_text = text
+            else:
+                self._stream_text += text
         from src.llm import extract_dialogue_stream
         dialogue = extract_dialogue_stream(self._stream_text)
         if not dialogue or dialogue == self._stream_dialogue:
@@ -483,12 +616,13 @@ class OpencodeWorker(QThread):
                 logger.warning("OpencodeWorker MCP call_tool failed for '%s': %s", name, exc)
 
     def _delete_session(self, session_id: str) -> None:
-        """DELETE /session/{id}. Non-critical — failures logged at debug level."""
+        """DELETE /api/session/{id}. Non-critical — failures logged at debug level."""
         if not session_id:
             return
         try:
             requests.delete(
-                f"{self._server_url}/session/{session_id}",
+                f"{self._server_url}/api/session/{session_id}",
+                headers=server_auth_headers(),
                 timeout=5,
             )
         except Exception as exc:
@@ -550,26 +684,30 @@ class OpencodeWorker(QThread):
         if start != -1:
             end = text.rfind("]")
             if end != -1 and end > start:
-                try:
-                    items = json.loads(text[start:end + 1])
-                    if isinstance(items, list):
-                        validated = [i for i in items if isinstance(i, dict)]
-                        if validated:
-                            return validated
-                except json.JSONDecodeError:
-                    pass
+                candidate = text[start:end + 1]
+                for attempt in (candidate, _strip_trailing_commas(candidate)):
+                    try:
+                        items = json.loads(attempt)
+                        if isinstance(items, list):
+                            validated = [i for i in items if isinstance(i, dict)]
+                            if validated:
+                                return validated
+                    except json.JSONDecodeError:
+                        pass
 
         # Strategy 3: single JSON object
         start = text.find("{")
         if start != -1:
             end = text.rfind("}")
             if end != -1 and end > start:
-                try:
-                    obj = json.loads(text[start:end + 1])
-                    if isinstance(obj, dict):
-                        return [obj]
-                except json.JSONDecodeError:
-                    pass
+                candidate = text[start:end + 1]
+                for attempt in (candidate, _strip_trailing_commas(candidate)):
+                    try:
+                        obj = json.loads(attempt)
+                        if isinstance(obj, dict):
+                            return [obj]
+                    except json.JSONDecodeError:
+                        pass
 
         # Strategy 4: JSONL — objects on separate lines
         items = []
@@ -585,10 +723,29 @@ class OpencodeWorker(QThread):
         if items:
             return items
 
+        # Strategy 5: numbered-list format weak free models emit instead of
+        # JSON, e.g. '1. **typing_reaction**: "Hehe, nice typing!"'. Recover
+        # typed items deterministically; unknown types are dropped.
+        listed: list[dict] = []
+        for m in re.finditer(
+            r'^\s*\d+[.)]\s*\*{0,2}([A-Za-z_]+)\*{0,2}\s*:\s*["“](.*)["”]\s*$',
+            text, re.MULTILINE,
+        ):
+            itype, dialogue = m.group(1), m.group(2)
+            if itype not in ("typing_reaction", "observation", "intel_roast", "idle_thought"):
+                continue
+            try:
+                dialogue = json.loads(f'"{dialogue}"')
+            except (TypeError, json.JSONDecodeError):
+                pass
+            listed.append({"type": itype, "dialogue": dialogue, "thought": ""})
+        if listed:
+            return listed
+
         # Strategy N — all strategies exhausted: signal failure explicitly.
         # Do NOT silently wrap garbage as dialogue — that hides parse errors and
         # leaves the FSM stuck in AUTONOMOUS_THINKING with no exit.
-        logger.warning("All JSON parse strategies failed; emitting parse_failed signal")
+        logger.warning("All JSON parse strategies failed (chars=%d): %.300s", len(text), text)
         self.error.emit("parse_failed")
         self.error_occurred.emit("parse_failed")
         return None

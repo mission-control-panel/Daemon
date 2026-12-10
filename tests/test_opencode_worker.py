@@ -18,6 +18,39 @@ def _mock_response(status_code=200, json_payload=None, text=""):
     return resp
 
 
+def _v2_fake_post(reply_text, session_id="sess", call_log=None):
+    """Fake opencode v2 POST transport: session create + prompt ack."""
+    def fake_post(url, **kw):
+        if call_log is not None:
+            call_log.append(("post", url))
+        if url.endswith("/api/session"):
+            return _mock_response(200, {"data": {"id": session_id}})
+        if url.endswith("/prompt"):
+            return _mock_response(200, {"data": {"id": "msg1", "type": "user"}})
+        return _mock_response(200, {})
+    return fake_post
+
+
+def _v2_fake_get(reply_text):
+    """Fake GET transport: message polling returns a completed assistant reply."""
+    import time as _time
+
+    def fake_get(url, **kw):
+        if "/api/event" in url:
+            resp = _mock_response(200, {})
+            resp.iter_lines.return_value = []
+            return resp
+        now_ms = int(_time.time() * 1000)
+        resp = _mock_response(200, {"data": [
+            {"id": "m1", "type": "user", "text": "prompt", "time": {"created": now_ms}},
+            {"id": "m2", "type": "assistant", "time": {"created": now_ms + 1, "completed": now_ms + 2},
+             "content": [{"type": "text", "text": reply_text}]},
+        ]})
+        resp.iter_lines.return_value = []
+        return resp
+    return fake_get
+
+
 # ── Module-level tests ──────────────────────────────────────────────────────
 
 
@@ -166,17 +199,13 @@ def test_run_creates_and_deletes_session(qapp):
     from src.llm.opencode_worker import OpencodeWorker
 
     call_log = []
-
-    def fake_post(url, **kw):
-        call_log.append(("post", url))
-        if "/session" == url.rstrip("/").split("/")[-1] or url.endswith("/session"):
-            return _mock_response(200, {"id": "sess_burst"})
-        return _mock_response(200, {"parts": [{"type": "text", "text": '[{"dialogue":"hi","thought":"ok","type":"observation"}]'}]})
+    reply = '[{"dialogue":"hi","thought":"ok","type":"observation"}]'
 
     def fake_delete(url, **kw):
         call_log.append(("delete", url))
 
-    with patch("src.llm.opencode_worker.requests.post", fake_post), \
+    with patch("src.llm.opencode_worker.requests.post", _v2_fake_post(reply, "sess_burst", call_log)), \
+         patch("src.llm.opencode_worker.requests.get", _v2_fake_get(reply)), \
          patch("src.llm.opencode_worker.requests.delete", fake_delete):
         items = []
         worker = OpencodeWorker(prompt="test")
@@ -195,16 +224,13 @@ def test_session_deleted_on_parse_error(qapp):
     from src.llm.opencode_worker import OpencodeWorker
 
     deleted_sessions = []
-
-    def fake_post(url, **kw):
-        if "/session" == url.rstrip("/").split("/")[-1] or url.endswith("/session"):
-            return _mock_response(200, {"id": "sess_err"})
-        return _mock_response(200, {"parts": [{"type": "text", "text": "not json at all }{{"}]})
+    reply = "not json at all }{{"
 
     def fake_delete(url, **kw):
         deleted_sessions.append(url)
 
-    with patch("src.llm.opencode_worker.requests.post", fake_post), \
+    with patch("src.llm.opencode_worker.requests.post", _v2_fake_post(reply, "sess_err")), \
+         patch("src.llm.opencode_worker.requests.get", _v2_fake_get(reply)), \
          patch("src.llm.opencode_worker.requests.delete", fake_delete):
         worker = OpencodeWorker(prompt="test")
         worker.run()
@@ -237,13 +263,10 @@ def test_brain_update_extracted_when_present(qapp):
     and strip brain_update from items emitted via response_ready."""
     from src.llm.opencode_worker import OpencodeWorker
 
-    def fake_post(url, **kw):
-        if "/session" == url.rstrip("/").split("/")[-1] or url.endswith("/session"):
-            return _mock_response(200, {"id": "bu_sess"})
-        payload = '[{"thought":"t","dialogue":"hello","type":"observation","brain_update":{"user_habits":["codes at night"]}}]'
-        return _mock_response(200, {"parts": [{"type": "text", "text": payload}]})
+    payload = '[{"thought":"t","dialogue":"hello","type":"observation","brain_update":{"user_habits":["codes at night"]}}]'
 
-    with patch("src.llm.opencode_worker.requests.post", fake_post), \
+    with patch("src.llm.opencode_worker.requests.post", _v2_fake_post(payload, "bu_sess")), \
+         patch("src.llm.opencode_worker.requests.get", _v2_fake_get(payload)), \
          patch("src.llm.opencode_worker.requests.delete"):
         brain_updates = []
         response_items = []
@@ -262,14 +285,11 @@ def test_brain_update_extracts_only_first_item(qapp):
     """When multiple items have brain_update, only emit the first one."""
     from src.llm.opencode_worker import OpencodeWorker
 
-    def fake_post(url, **kw):
-        if "/session" == url.rstrip("/").split("/")[-1] or url.endswith("/session"):
-            return _mock_response(200, {"id": "bu2_sess"})
-        payload = ('[{"thought":"t1","dialogue":"d1","type":"observation","brain_update":{"user_habits":["a"]}},'
-                   '{"thought":"t2","dialogue":"d2","type":"observation","brain_update":{"pet_quirks":["b"]}}]')
-        return _mock_response(200, {"parts": [{"type": "text", "text": payload}]})
+    payload = ('[{"thought":"t1","dialogue":"d1","type":"observation","brain_update":{"user_habits":["a"]}},'
+               '{"thought":"t2","dialogue":"d2","type":"observation","brain_update":{"pet_quirks":["b"]}}]')
 
-    with patch("src.llm.opencode_worker.requests.post", fake_post), \
+    with patch("src.llm.opencode_worker.requests.post", _v2_fake_post(payload, "bu2_sess")), \
+         patch("src.llm.opencode_worker.requests.get", _v2_fake_get(payload)), \
          patch("src.llm.opencode_worker.requests.delete"):
         brain_updates = []
         response_items = []
@@ -288,13 +308,10 @@ def test_brain_update_not_emitted_when_not_present(qapp):
     """When items have no brain_update, nothing should be emitted on that signal."""
     from src.llm.opencode_worker import OpencodeWorker
 
-    def fake_post(url, **kw):
-        if "/session" == url.rstrip("/").split("/")[-1] or url.endswith("/session"):
-            return _mock_response(200, {"id": "bu3_sess"})
-        payload = '[{"thought":"t","dialogue":"hello","type":"observation"}]'
-        return _mock_response(200, {"parts": [{"type": "text", "text": payload}]})
+    payload = '[{"thought":"t","dialogue":"hello","type":"observation"}]'
 
-    with patch("src.llm.opencode_worker.requests.post", fake_post), \
+    with patch("src.llm.opencode_worker.requests.post", _v2_fake_post(payload, "bu3_sess")), \
+         patch("src.llm.opencode_worker.requests.get", _v2_fake_get(payload)), \
          patch("src.llm.opencode_worker.requests.delete"):
         brain_updates = []
         worker = OpencodeWorker(prompt="test")
@@ -361,6 +378,67 @@ def test_parse_emits_parse_failed_for_garbage(qapp):
     assert result is None
     assert error_signals == ["parse_failed"]
     assert error_occurred_signals == ["parse_failed"]
+
+
+def test_parse_numbered_list_fallback(qapp):
+    """Weak free models answer with a numbered list instead of JSON; recover items."""
+    from src.llm.opencode_worker import OpencodeWorker
+    worker = OpencodeWorker(prompt="test")
+    raw = (
+        "Let me generate thoughts for this context.\n"
+        '1. **typing_reaction**: "Hehe, nice typing!"\n'
+        '2. **observation**: "Chrome has many tabs open."\n'
+        '3. **bogus_type**: "should be dropped"\n'
+    )
+    result = worker._parse_response(raw)
+    assert result == [
+        {"type": "typing_reaction", "dialogue": "Hehe, nice typing!", "thought": ""},
+        {"type": "observation", "dialogue": "Chrome has many tabs open.", "thought": ""},
+    ]
+
+
+def test_mixed_bag_prompt_demands_json_only(qapp):
+    """Refill prompt must carry the strict-JSON contract itself (skill file is not enough)."""
+    from src.llm.context_manager import ContextManager
+    cm = ContextManager(memory=None, history=None)
+    prompt = cm.build_mixed_bag_prompt(5)
+    assert "JSON array" in prompt
+    assert "dialogue" in prompt and "thought" in prompt
+
+
+def test_poll_assistant_text_ignores_previous_turn(qapp):
+    """Reused-session safety: only assistant items from this turn count.
+
+    A completed item from a previous turn must not be returned as this
+    turn's reply, and an in-progress latest step reports complete=False.
+    """
+    from src.llm.opencode_worker import OpencodeWorker
+    worker = OpencodeWorker(prompt="test")
+    sent_ms = 5000
+    stale = {"id": "old", "type": "assistant", "time": {"created": 1000, "completed": 2000},
+             "content": [{"type": "text", "text": "stale reply"}]}
+    partial = {"id": "new", "type": "assistant", "time": {"created": 6000},
+               "content": [{"type": "text", "text": "partial"}]}
+
+    with patch("src.llm.opencode_worker.requests.get",
+               return_value=_mock_response(200, {"data": [stale, partial]})):
+        text, complete = worker._poll_assistant_text("s1", sent_ms)
+    assert (text, complete) == ("partial", False)
+
+    done = dict(partial)
+    done["time"] = {"created": 6000, "completed": 7000}
+    with patch("src.llm.opencode_worker.requests.get",
+               return_value=_mock_response(200, {"data": [stale, done]})):
+        text, complete = worker._poll_assistant_text("s1", sent_ms)
+    assert (text, complete) == ("partial", True)
+
+
+def test_parse_trailing_comma_array(qapp):
+    """Free-model JSON with trailing commas still parses (strategy 2 recovery)."""
+    from src.llm.opencode_worker import OpencodeWorker
+    worker = OpencodeWorker(prompt="test")
+    result = worker._parse_response('[{"dialogue": "hi", "type": "observation",},]')
+    assert result == [{"dialogue": "hi", "type": "observation"}]
 
 
 def test_parse_4_strategies_still_intact(qapp):

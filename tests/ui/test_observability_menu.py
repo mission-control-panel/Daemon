@@ -14,15 +14,11 @@ def test_context_menu_exposes_observability_links(qapp):
     menu.signals.observability_requested.connect(emitted.append)
     actions = {action.text(): action for action in observability.actions() if not action.isSeparator()}
 
-    actions["Open Grafana Dashboard"].trigger()
-    actions["Open Prometheus"].trigger()
     actions["Open Daemon Metrics"].trigger()
-    actions["Open Prometheus Alerts"].trigger()
+    actions["Open Daemon Health"].trigger()
 
     assert emitted == [
-        "http://127.0.0.1:3000",
-        "http://127.0.0.1:9090",
         "http://127.0.0.1:4097/metrics",
-        "http://127.0.0.1:9090/alerts",
+        "http://127.0.0.1:4097/health",
     ]
     menu.deleteLater()

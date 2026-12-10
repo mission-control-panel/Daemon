@@ -1211,7 +1211,7 @@ class PetWindow(QWidget):
             ollama_url=self._config.get("llm", {}).get("ollama_url", "http://127.0.0.1:11434"),
             ollama_model=self._config.get("llm", {}).get("ollama_model", "llama3.2-1b-q8:latest"),
             ollama_status="ready" if (self._ollama_manager and self._ollama_manager._process is not None) else "",
-            llm_model_id=self._config.get("llm", {}).get("model_id") or "gemini-2.5-flash",
+            llm_model_id=self._config.get("llm", {}).get("model_id") or "",
             llm_api_key=self._config.get("llm", {}).get("api_key", ""),
             llm_server_url=self._config.get("llm", {}).get("server_url") or "http://127.0.0.1:4096",
             **self._saved_consent,
@@ -3231,8 +3231,10 @@ class PetWindow(QWidget):
         opencode_server_url = cfg.get("llm", {}).get("server_url") or DEFAULT_SERVER_URL
         
         try:
+            from src.opencode_serve_manager import server_auth_headers
             _req.delete(
-                f"{opencode_server_url}/session/{self._opencode_session_id}",
+                f"{opencode_server_url}/api/session/{self._opencode_session_id}",
+                headers=server_auth_headers(),
                 timeout=5,
             )
             logger.info("Opencode API session closed: %s", self._opencode_session_id)

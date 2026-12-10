@@ -254,7 +254,11 @@ class ContextManager:
         """Build prompt for unified Mixed-Bag ThoughtPool refill."""
         return (
             f"Generate exactly {count} thoughts. Types: "
-            f"typing_reaction, observation, intel_roast, idle_thought."
+            f"typing_reaction, observation, intel_roast, idle_thought.\n"
+            f"Respond with ONLY a JSON array — no preamble, no prose, no "
+            f"markdown, no numbered list. Each item must be exactly: "
+            f'{{"type": "<one of the types>", "dialogue": "<in-character line>", '
+            f'"thought": "<brief internal note>"}}.'
         )
 
     def build_code_analysis_prompt(

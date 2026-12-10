@@ -119,6 +119,9 @@ def test_port_closed_spawns_opencode_serve(tmp_path):
     assert "serve" in cmd
     assert "--port" in cmd
     assert "4096" in cmd
+    # opencode v2 only accepts lowercase --log-level values; "DEBUG" made the
+    # child exit instantly with a usage error and the daemon never connected.
+    assert cmd[cmd.index("--log-level") + 1] == "debug"
     # stdout must be redirected so the child doesn't hold a handle
     assert "stdout" in kwargs
     assert "stderr" in kwargs
@@ -321,3 +324,19 @@ def test_check_health_returns_false_on_connection_error():
                side_effect=ConnectionRefusedError("no server")):
         result = check_health(port=4096, timeout=1.0)
     assert result is False
+
+
+def test_session_model_payload_splits_provider():
+    from src.opencode_serve_manager import session_model_payload
+    assert session_model_payload("opencode/nemotron-3.5-lightning-free") == {
+        "id": "nemotron-3.5-lightning-free", "providerID": "opencode",
+    }
+    assert session_model_payload("ollama/llama3.2") == {"id": "llama3.2", "providerID": "ollama"}
+
+
+def test_session_model_payload_bare_and_empty():
+    from src.opencode_serve_manager import session_model_payload
+    assert session_model_payload("gemini-2.5-flash") == {"id": "gemini-2.5-flash"}
+    assert session_model_payload("") is None
+    assert session_model_payload(None) is None
+    assert session_model_payload("  ") is None
