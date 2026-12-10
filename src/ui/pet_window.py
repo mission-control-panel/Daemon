@@ -2261,12 +2261,23 @@ class PetWindow(QWidget):
         self._context_menu.set_pinned(self._pinned)
 
     def _seed_local_brain(self) -> None:
-        """Seed brain-schema defaults into local Memory for fields not yet set."""
+        """Seed brain-schema defaults into local Memory for fields not yet set.
+
+        Never evicts user facts: seeding stops at the Memory cap. Fields are
+        seeded in schema order (identity tier first), so a near-cap store
+        keeps its facts and gains only the highest-priority defaults.
+        """
         from src.brain_schema import DEFAULT_BRAIN
+        from src.memory import MAX_FACTS
 
         existing = self._memory.get_all()
+        room = MAX_FACTS - len(existing)
+        if room <= 0:
+            return
         seeded = 0
         for key, value in DEFAULT_BRAIN.items():
+            if seeded >= room:
+                break
             if key in existing:
                 continue
             if isinstance(value, list):

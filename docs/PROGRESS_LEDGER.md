@@ -55,10 +55,10 @@
 
 ### Task 5: Remove Firebase — fully offline memory/brain, no sign-in
 - **Plan doc**: none (directive-driven; Google sign-in plan superseded and deleted)
-- **Status**: complete (via PR squash merge, branch `task-5-offline-no-firebase`)
+- **Status**: complete (via PR #40 squash merge, branch `task-5-offline-no-firebase`)
 - **SDD ledger updated**: Yes
-- **Tests**: 902 passed, 2 skipped in 30.8s (gate: green + <50s)
-- **Commits**: squash-merged PR (single commit on master)
+- **Tests**: 905 passed, 2 skipped in 34.6s (gate: green + <50s)
+- **Commits**: PR #40 (single squash commit on master)
 - **Rulings**:
   - Memory/brain/diary are local JSON only; LLM provider is the only network peer
   - Brain defaults seeded locally at boot (`_seed_local_brain`); no accounts, no login dialog

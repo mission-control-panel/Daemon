@@ -254,8 +254,15 @@ def main() -> None:
     # then the flat view / defaults are rebuilt from the tiered fields.
     from src.brain_schema import load_brain_schema
     _loaded_schema = load_brain_schema()
-    _loaded_schema["fields"]["identity"].update(plugin_registry.get_brain_fields())
-    # Patch module-level schema so apply_brain_update / MemoryManager see new fields
+    _plugin_fields = plugin_registry.get_brain_fields()
+    # A plugin field overriding a built-in must not leave the original in
+    # another tier: the flat rebuild below iterates tiers in order, so a
+    # leftover later-tier spec would silently win over the plugin's.
+    for _tier_specs in _loaded_schema["fields"].values():
+        for _fname in _plugin_fields:
+            _tier_specs.pop(_fname, None)
+    _loaded_schema["fields"]["identity"].update(_plugin_fields)
+    # Patch module-level schema so apply_brain_update sees new fields
     import src.brain_schema as _bs
     _bs.BRAIN_SCHEMA = _loaded_schema["fields"]
     _bs._FLAT_BRAIN_SCHEMA = {

@@ -288,12 +288,11 @@ All local JSON files use **atomic writes**: write to `.tmp` → `os.replace(tmp,
 
 ### WriteCoalescer
 
-Batch-flushes dirty local stores every 8 seconds. Prevents disk thrashing during high-frequency autonomous chatter. Tracks 5 dirty flags:
+Batch-flushes dirty local stores every 8 seconds. Prevents disk thrashing during high-frequency autonomous chatter. Tracks 4 dirty flags:
 - `memory` → `Memory.save()`
 - `history` → `History.save()`
 - `diary` → `DiaryStore.write()`
 - `response_cache` → Response pools persist
-- `brain` → `MemoryManager.retry_pending_writes()`
 
 ### Crash Recovery
 
@@ -475,7 +474,7 @@ pytest               # Test runner
 py -m pytest tests/ -v
 ```
 
-902 passed, 2 skipped across 104 test files.
+905 passed, 2 skipped across 104 test files.
 
 ---
 

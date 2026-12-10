@@ -1,6 +1,6 @@
 # Daemon — Project Dev Memory
 
-## 2026-12-11 — Firebase Removed: Fully Offline Memory/Brain (branch task-google-signin, uncommitted)
+## 2026-12-11 — Firebase Removed: Fully Offline Memory/Brain (branch task-5-offline-no-firebase, PR #40)
 
 - User directive superseded the Google sign-in work below: memory + brain are local-only
   (LLM via opencode/Ollama unchanged). Deleted `firebase_auth.py`, `firebase_crud.py`,
@@ -13,11 +13,15 @@
   fields into local `Memory` at boot (same value conversion the old sync used).
   Verified live: plain `py daemon.py` boots in 1.6s with no login dialog, logs
   "Seeded 27 default brain field(s) into local memory".
-- Tests: firebase test files deleted; remaining suites edited. Full run: 899 passed,
-  3 failed (pre-existing diary-compaction failures, untouched by this change), 2 skipped.
+- Tests: firebase test files deleted; remaining suites edited. Full run: 905 passed,
+  2 skipped in 34.6s. Diary-compaction time-of-day flake fixed (noon-anchored test
+  timestamps); `test_history_cap_enforced` 18.5s → 0.03s (coalescer like production).
+  Review fixups: `_seed_local_brain` respects the Memory cap (no eviction churn, tested),
+  legacy `firebase` config sections purged on save, plugin field overrides remove the
+  built-in spec from other tiers first.
   Zero `firebase`/`firestore` mentions remain in `src/`, `tests/`, `daemon.py`, template.
-- NOT removed: Firebase MCP entry in `opencode.json` (dev tooling only, user-requested;
-  app runtime never uses it) and the `daemon-87f81` active project set in Firebase CLI.
+- Firebase MCP entry in `opencode.json` also removed (zero-Firebase directive);
+  the `daemon-87f81` active project remains set in the local Firebase CLI only (outside repo).
 
 ## 2026-12-11 — Google Sign-In, Password Reset, Firestore MCP (SUPERSEDED by entry above)
 

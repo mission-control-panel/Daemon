@@ -152,6 +152,17 @@ def test_load_config_ignores_secrets_in_file_and_uses_environment(tmp_path):
     assert cfg["ide_bridge"]["token"] == ""
 
 
+def test_remove_file_secrets_drops_legacy_firebase_section():
+    from src.config import _remove_file_secrets
+    cfg = {
+        "firebase": {"api_key": "plaintext-legacy", "credentials_path": "x.json"},
+        "llm": {"model_id": "m"},
+    }
+    cleaned = _remove_file_secrets(cfg)
+    assert "firebase" not in cleaned
+    assert cleaned["llm"] == {"model_id": "m"}
+
+
 def test_validate_config_requires_runtime_llm_credential():
     cfg = _get_minimal_valid_cfg()
     cfg["llm"].pop("api_key")

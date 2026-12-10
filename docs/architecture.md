@@ -23,11 +23,11 @@ ui -> storage and integrations
 | `autonomy` | FSM, behavior priority, emotion state, engagement, response pool | Qt transport details, provider-specific HTTP |
 | `llm` | Provider gateway, workers, deadlines, retries, parsing, sessions | Widget lifecycle and painting |
 | `system` | OS sensors, TTS, UIA, input hooks | UI policy and LLM decisions |
-| storage | Local atomic stores and cloud-sync adapters | Direct UI behavior |
+| storage | Local atomic stores (fully offline, no cloud sync) | Direct UI behavior |
 | plugins | Explicit extension points and profiles | Bypassing consent or storage boundaries |
 
 Current production seams include `BehaviorController`, `ProviderGateway`,
-`ThoughtPool`, `MemoryManager`, `ActionLayer`, and the typed request-timing
+`ThoughtPool`, `ActionLayer`, and the typed request-timing
 instrumentation. `PetWindow` remains the main composition root and should be
 reduced incrementally, not replaced wholesale.
 

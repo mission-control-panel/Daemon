@@ -3,7 +3,6 @@ tests/test_animator.py: ============================= 62 passed in 0.23s =======
 tests/test_ast_mapper.py: ============================== 7 passed in 0.12s ==============================
 tests/test_behavior_controller.py: ============================= 40 passed in 0.63s ==============================
 tests/test_behavior_integration.py: ======================== 8 passed, 1 warning in 2.10s =========================
-tests/test_brain_load.py: ============================== 1 passed in 0.56s ==============================
 tests/test_brain_schema.py: ============================= 20 passed in 0.09s ==============================
 tests/test_codebase_awareness_e2e.py: ============================== 4 passed in 0.38s ==============================
 tests/test_config.py: ============================== 6 passed in 0.09s ==============================
@@ -30,7 +29,6 @@ tests/test_login_dialog.py: ============================== 9 passed in 0.27s ===
 tests/test_master_tick.py: ======================== 5 passed, 1 warning in 1.95s =========================
 tests/test_mcp_server.py: ============================= 58 passed in 2.05s ==============================
 tests/test_memory.py: ============================= 28 passed in 0.22s ==============================
-tests/test_memory_manager.py: ============================= 38 passed in 0.69s ==============================
 tests/test_multi_pet.py: ============================== 2 passed in 0.06s ==============================
 tests/test_observability.py: =================== 6 passed, 1 skipped, 1 warning in 0.34s ===================
 tests/test_opencode_serve_manager.py: ============================= 14 passed in 0.93s ==============================

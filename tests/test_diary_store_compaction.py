@@ -117,7 +117,7 @@ def test_compact_called_automatically_on_add_high_water():
 
 def test_compact_uses_earliest_timestamp():
     """Summary entry should use earliest timestamp from the group."""
-    now = time.time()
+    now = _today_noon()
     entries = [
         _make_entry("first series about coding in python", now),
         _make_entry("second data structures entry about python", now + 100),

@@ -221,3 +221,31 @@ class TestOllamaSessionFallbackLogic(unittest.TestCase):
         result = session_get("ollama_available", True)
         # default=True means we keep ollama when probe wasn't run
         assert self._effective_provider("ollama", result) == "ollama"
+
+
+def _seed_stub(tmp_path, prefill: dict[str, str]):
+    from src.memory import Memory
+    from src.ui.pet_window import PetWindow
+    mem = Memory(path=str(tmp_path / "mem.json"), coalescer=MagicMock())
+    for k, v in prefill.items():
+        mem.remember(k, v)
+    win = PetWindow.__new__(PetWindow)
+    win._memory = mem
+    return win, mem
+
+
+@pytest.mark.fast
+def test_seed_local_brain_fills_missing_and_preserves_existing(tmp_path):
+    win, mem = _seed_stub(tmp_path, {"user_name": "Custom Name"})
+    win._seed_local_brain()
+    assert mem.recall("user_name") == "Custom Name"
+    assert mem.recall("pet_name")
+
+
+@pytest.mark.fast
+def test_seed_local_brain_never_evicts_at_cap(tmp_path):
+    from src.memory import MAX_FACTS
+    prefill = {f"user_fact_{i:02d}": f"value {i}" for i in range(MAX_FACTS)}
+    win, mem = _seed_stub(tmp_path, prefill)
+    win._seed_local_brain()
+    assert mem.get_all() == prefill

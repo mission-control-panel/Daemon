@@ -378,6 +378,9 @@ def _remove_file_secrets(file_cfg: dict) -> dict:
         section_cfg = cleaned.get(section)
         if isinstance(section_cfg, dict):
             section_cfg.pop(key, None)
+    # Legacy Firebase sections (removed 2026-12-11) may still hold plaintext
+    # credentials in old config files; drop the whole section so saves purge it.
+    cleaned.pop("firebase", None)
     return cleaned
 
 
