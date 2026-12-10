@@ -6,7 +6,7 @@
   "llm": {
       "model_id": "opencode/nemotron-3.5-lightning-free",
       "provider": "opencode-zen",
-      "server_url": "https://opencode.ai/zen/v1",
+      "server_url": "http://127.0.0.1:4096",
       "zen_api_key": "",
       "timeout_sec": 180,
       "api_key": "",

@@ -109,6 +109,7 @@ FLAT_TO_NESTED = {
     "OPENCODE_API_TIMEOUT_SEC": ("llm", "timeout_sec"),
     "OPENCODE_API_KEY": ("llm", "api_key"),
     "OPENCODE_ZEN_API_KEY": ("llm", "zen_api_key"),
+    "OPENCODE_SERVER_URL": ("llm", "server_url"),
     "pet_scale": ("pet", "scale"),
     "pet_opacity": ("pet", "opacity"),
     "pet_speed_multiplier": ("pet", "speed_multiplier"),

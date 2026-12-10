@@ -37,6 +37,23 @@ class TestFeatureGates(unittest.TestCase):
             self.assertFalse(allowed, tool)
             self.assertIn(feat, err)
 
+    def test_handlers_enforce_feature_gate(self):
+        """Handler-level: blocked features must not reach the underlying client/tools."""
+        from src.mcp_server import _handle_lsp_get_diagnostics, _handle_uia_get_window_tree
+        srv = unittest.mock.MagicMock()
+        srv._config = {}
+        srv._features = {"code_intelligence": False, "desktop_interaction": False}
+        srv._lsp_client = unittest.mock.MagicMock()
+
+        result = _handle_lsp_get_diagnostics(srv, "x.py")
+        self.assertIn("code_intelligence", result["content"][0]["text"])
+        srv._lsp_client.get_diagnostics.assert_not_called()
+
+        with unittest.mock.patch("src.system.uia_navigator.UIANavigator") as nav:
+            result = _handle_uia_get_window_tree(srv, None, 3)
+        self.assertIn("desktop_interaction", result["content"][0]["text"])
+        nav.assert_not_called()
+
 
 class TestObservabilityRoutes(unittest.TestCase):
     def test_metrics_and_health_routes(self):

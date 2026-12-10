@@ -1184,12 +1184,17 @@ class PetWindow(QWidget):
         self._event_worker.start()
 
     def _stop_event_worker(self) -> None:
+        # Signal-only stop: this runs on the UI thread during Settings save,
+        # and worker.stop() waits unboundedly for the thread (backoff sleeps
+        # up to 15s). Flag + close the response; the thread exits on its own.
         worker = getattr(self, "_event_worker", None)
         if worker is None:
             return
         try:
-            if worker.isRunning():
-                worker.stop()
+            worker._running = False
+            response = getattr(worker, "_response", None)
+            if response is not None:
+                response.close()
         except RuntimeError:
             pass
 
@@ -1272,6 +1277,7 @@ class PetWindow(QWidget):
         logger.info("Capability settings updated by user")
         old_ollama_url = self._config.get("llm", {}).get("ollama_url", "")
         old_ollama_model = self._config.get("llm", {}).get("ollama_model", "")
+        old_server_url = self._config.get("llm", {}).get("server_url", "")
 
         # Convert the flat UI dictionary back into the nested config structure
         nested_cfg = copy.deepcopy(self._config)
@@ -1295,10 +1301,17 @@ class PetWindow(QWidget):
             self._mcp_server._features = self._config.get("features", {})
 
         # Mode tab: pet_mode lives in ModeManager (pet_mode.json), not daemon_config.
+        # Apply silently: the registered on_mode_changed callback performs a
+        # shutdown sequence, so Settings must not go through set_mode.
         new_mode = values.get("pet_mode")
         if new_mode and self._mode_manager.current_mode().value != new_mode:
             from src.ui.mode_manager import PetMode
-            self._mode_manager.set_mode(PetMode(new_mode))
+            mode = PetMode(new_mode)
+            self._mode_manager.set_mode_silent(mode)
+            self._mode_manager.save()
+            if hasattr(self, "_behavior"):
+                self._behavior.set_coding_mode(mode == PetMode.CODING_ASSISTANT)
+            self._render_coding_mode = (mode == PetMode.CODING_ASSISTANT)
 
         # Orchestrate provider lifecycle when the active brain changes.
         new_provider = values.get("LLM_PROVIDER", "opencode")
@@ -1316,6 +1329,16 @@ class PetWindow(QWidget):
             # URL/model edited while Ollama stays active: recreate its manager.
             self._teardown_ollama_manager()
             self._ensure_ollama_manager()
+        if values.get("OPENCODE_SERVER_URL") != old_server_url and new_provider == "opencode":
+            # Event worker + interactive session manager hold the old URL.
+            self._stop_event_worker()
+            self._start_event_worker()
+            old_manager = getattr(self, "_interactive_session_manager", None)
+            if old_manager is not None:
+                old_manager.close()
+            self._interactive_session_manager = OpenCodeSessionManager(
+                values.get("OPENCODE_SERVER_URL") or DEFAULT_SERVER_URL
+            )
         self._llm_provider = new_provider
         if hasattr(self, "_provider_gateway"):
             self._provider_gateway.preferred = new_provider

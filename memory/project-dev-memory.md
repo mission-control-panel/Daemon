@@ -17,13 +17,16 @@
   Voice checkbox + Ollama URL edits emit live preview. Provider switch starts/stops
   EventStreamWorker; Ollama URL/model edits recreate its manager.
 - `OPENCODE_SERVER_URL` wired end-to-end (worker, event worker, daemon serve spawn);
-  stale `gemini-2.5-flash` dialog fallback removed (model now sent at session create, PR #41).
+  stale `gemini-2.5-flash` dialog fallback removed here (model itself is sent at session create since PR #41).
 - Consent tier grouping aligned to AGENTS.md tiers; misleading "enabled by default" text fixed.
 - Test isolation bug: `tests/test_config_cache.py` called real `config_set` unpatched —
   async saves overwrote `data/daemon_config.json` with test dicts (truncated it twice;
   restored from template + `behavior.dnd_enabled`). Saves in those tests now patched,
   fixture deep-copies. Verified: config byte-stable across full suite runs.
-- Suite: 914 passed, 2 skipped, ~22s.
+- Suite: 916 passed, 2 skipped, ~27s. Reviewer fixups: silent mode apply (callback
+  shutdowns the pet), template `llm.server_url` corrected to localhost (was Zen
+  gateway; wiring it through broke workers), data config reverted to tracked
+  minimal version, conftest now snapshots/restores `daemon_config.json` per test.
 
 ## 2026-12-11 — opencode v2 Migration + Local Observability (branch task-6-opencode-v2-observability, PR #41 merged)
 

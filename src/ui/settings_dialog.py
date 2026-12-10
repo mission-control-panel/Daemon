@@ -144,8 +144,8 @@ class SettingsDialog(QDialog):
 
         feature_groups = (
             ("Core pet interaction", "feature_pet_interaction", feature_pet_interaction),
-            ("Local memory access", "feature_memory_sync", feature_memory_sync),
-            ("Code intelligence (file watcher and LSP)", "feature_code_intelligence", feature_code_intelligence),
+            ("Semantic memory search", "feature_memory_sync", feature_memory_sync),
+            ("Code intelligence (LSP diagnostics)", "feature_code_intelligence", feature_code_intelligence),
             ("Desktop interaction (UIA and vision)", "feature_desktop_interaction", feature_desktop_interaction),
         )
         self._feature_checkboxes = {}

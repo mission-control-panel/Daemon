@@ -84,7 +84,7 @@
 - **Plan doc**: none (directive-driven audit 2026-12-11; consumer map via subagent + manual trace)
 - **Status**: complete (via PR squash merge, branch `task-7-settings-audit-fixes`)
 - **SDD ledger updated**: Yes
-- **Tests**: 914 passed, 2 skipped in 22.4s (gate: green + <50s)
+- **Tests**: 916 passed, 2 skipped in 27.5s (gate: green + <50s)
 - **Commits**: PR squash merge (single commit on master)
 - **Rulings**:
   - Removed dead toggles `feature_activity_tracking` + `feature_autonomous_behavior` (no runtime consumer anywhere)

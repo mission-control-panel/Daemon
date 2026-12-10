@@ -35,16 +35,17 @@ def test_config_get_partial_missing_returns_default():
 
 def test_config_set_dot_path():
     config_module._RUNTIME_CONFIG = {"pet": {"chattiness": 5}}
-    # Patch save: config_set fires a real async save that would otherwise
-    # overwrite data/daemon_config.json with this test-sized dict.
-    with patch.object(config_module, "save_config", lambda cfg, path=None: None):
+    # Patch _async_save (resolved when the save thread is created, inside
+    # config_set): patching save_config instead would race thread startup
+    # and could still overwrite the real data/daemon_config.json.
+    with patch.object(config_module, "_async_save", lambda: None):
         config_module.config_set("pet.chattiness", 9)
     assert config_module._RUNTIME_CONFIG["pet"]["chattiness"] == 9
 
 
 def test_config_set_creates_nested_keys():
     config_module._RUNTIME_CONFIG = {}
-    with patch.object(config_module, "save_config", lambda cfg, path=None: None):
+    with patch.object(config_module, "_async_save", lambda: None):
         config_module.config_set("behavior.dnd_enabled", True)
     assert config_module._RUNTIME_CONFIG["behavior"]["dnd_enabled"] is True
 

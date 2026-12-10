@@ -24,7 +24,16 @@ class LLMOrchestrator:
     @property
     def active(self) -> bool:
         worker = self._worker
-        return worker is not None and bool(worker.isRunning())
+        if worker is None:
+            return False
+        try:
+            return bool(worker.isRunning())
+        except RuntimeError:
+            # C++ object already deleted (finished worker was GC'd while we
+            # still held a Python reference): drop it instead of crashing
+            # every subsequent submit() caller.
+            self._worker = None
+            return False
 
     @property
     def worker(self) -> Any | None:
@@ -61,12 +70,15 @@ class LLMOrchestrator:
         worker = self._worker
         if worker is None:
             return
-        abort = getattr(worker, "abort", None)
-        if callable(abort):
-            abort()
-        quit_worker = getattr(worker, "quit", None)
-        if callable(quit_worker):
-            quit_worker()
+        try:
+            abort = getattr(worker, "abort", None)
+            if callable(abort):
+                abort()
+            quit_worker = getattr(worker, "quit", None)
+            if callable(quit_worker):
+                quit_worker()
+        except RuntimeError:
+            pass  # worker C++ object already deleted; nothing to cancel
         self._worker = None
 
     def clear(self, worker: Any) -> None:
