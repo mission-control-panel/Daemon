@@ -200,6 +200,35 @@ def _create_fastmcp_app(server_thread):
             warnings.simplefilter("ignore", IncompleteFieldDefinitionWarning)
         app = FastMCP("DaemonMCP", host="127.0.0.1", port=4097)
 
+    # Simple local observability: metrics/health on the same port as MCP.
+    # (No external Prometheus/Grafana needed; metrics stay on loopback.)
+    @app.custom_route("/metrics", methods=["GET"])
+    async def _metrics_route(request):
+        from starlette.responses import Response
+        import src.observability as _obs
+        if not getattr(_obs, "_metrics", None):
+            return Response("Metrics not initialized\n", status_code=503, media_type="text/plain")
+        try:
+            body = _obs.get_metrics_output()
+        except Exception:
+            logger.exception("metrics exposition failed")
+            return Response("metrics unavailable\n", status_code=503, media_type="text/plain")
+        return Response(
+            content=body,
+            media_type=getattr(_obs, "CONTENT_TYPE_LATEST", "text/plain"),
+        )
+
+    @app.custom_route("/health", methods=["GET"])
+    async def _health_route(request):
+        from starlette.responses import JSONResponse
+        import src.observability as _obs
+        return JSONResponse({
+            "status": "ok",
+            "service": "daemon-mcp",
+            "port": 4097,
+            "metrics_initialized": bool(getattr(_obs, "_metrics", None)),
+        })
+
     @app.tool()
     def change_visual_state(
         action: str,

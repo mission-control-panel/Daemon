@@ -45,22 +45,24 @@ def test_event_worker_circuit_breaker_resets_on_success(mock_get, mock_sleep):
 @patch('src.system.event_worker.requests.get')
 def test_event_worker_parses_events(mock_get, mock_sleep):
     worker = EventStreamWorker("http://127.0.0.1:4096")
-    
+
     mock_response = MagicMock()
     mock_response.status_code = 200
-    
+
     def mock_iter_lines():
-        yield b'data: {"anyOf": [{"id": "1", "status": "error"}]}'
-        yield b'data: {"EventLspUpdated": {"diagnostics": [{"severity": "ERROR", "message": "Syntax"}]}}'
+        yield b'data: {"type": "filesystem.changed", "data": {"file": "src/main.py", "event": "modified"}}'
+        yield b'data: {"type": "shell.ended", "data": {"command": "ls", "exit_code": 7}}'
         worker._running = False
-        
+
     mock_response.iter_lines.side_effect = lambda: mock_iter_lines()
     mock_get.return_value = mock_response
-    
-    lsp_errors = []
-    worker.lsp_error_detected.connect(lambda e: lsp_errors.append(e))
-    
+
+    edited = []
+    completed = []
+    worker.file_edited.connect(lambda p: edited.append(p))
+    worker.command_completed.connect(lambda cmd, code: completed.append((cmd, code)))
+
     worker.run()
-    
-    assert len(lsp_errors) == 1
-    assert lsp_errors[0] == {"diagnostics": [{"severity": "ERROR", "message": "Syntax"}]}
+
+    assert edited == ["src/main.py"]
+    assert completed == [("ls", 7)]

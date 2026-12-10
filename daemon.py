@@ -215,10 +215,8 @@ def main() -> None:
 
     logger.info("=== DAEMON STARTUP (PID %d) ===", os.getpid())
     logger.info(
-        "Observability links: Grafana=http://127.0.0.1:3000 | "
-        "Prometheus=http://127.0.0.1:9090 | "
-        "Metrics=http://127.0.0.1:4097/metrics | "
-        "Alerts=http://127.0.0.1:9090/alerts"
+        "Observability (local only): Metrics=http://127.0.0.1:4097/metrics | "
+        "Health=http://127.0.0.1:4097/health | Logs=logs/"
     )
     model_id = cfg.get("llm", {}).get("model_id", "Unknown")
     logger.info("Using LLM Model ID: %s", model_id)

@@ -5,6 +5,7 @@ import logging
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from src.config import DEFAULT_SERVER_URL
+from src.opencode_serve_manager import server_auth_headers
 
 logger = logging.getLogger(__name__)
 
@@ -24,27 +25,41 @@ class EventStreamWorker(QThread):
         self._running = True
         self._response = None
         self._consecutive_failures = 0
+        self._auth_failures = 0
 
     def run(self):
         backoff = 3
         was_offline = False
         while self._running:
             try:
-                self._response = requests.get(f"{self.server_url}/event", stream=True, timeout=60)
+                self._response = requests.get(f"{self.server_url}/api/event", headers=server_auth_headers(), stream=True, timeout=60)
                 if self._response.status_code in (401, 403):
-                    logger.error(
-                        "EventStreamWorker auth failure (HTTP %d)",
+                    # Transient during boot: the worker starts before the daemon
+                    # spawns opencode serve (and its password), and a respawn
+                    # rotates the password. Retry on a separate counter so a
+                    # slow respawn cannot trip the offline circuit breaker;
+                    # give up only after 20 consecutive auth failures (~1 min).
+                    self._auth_failures += 1
+                    self.auth_failed.emit()
+                    if self._auth_failures > 20:
+                        logger.error("EventStreamWorker auth failure persists (HTTP %d); disabling",
+                                     self._response.status_code)
+                        self._running = False
+                        break
+                    logger.warning(
+                        "EventStreamWorker auth failure (HTTP %d); retrying in 3s",
                         self._response.status_code,
                     )
-                    self.auth_failed.emit()
-                    self._running = False
-                    break
+                    was_offline = True
+                    time.sleep(3)
+                    continue
                 self._response.raise_for_status()
                 if was_offline:
                     logger.info("EventStreamWorker connection recovered")
                     was_offline = False
                 backoff = 3
                 self._consecutive_failures = 0
+                self._auth_failures = 0
                 for line in self._response.iter_lines():
                     if not self._running:
                         break
@@ -82,21 +97,20 @@ class EventStreamWorker(QThread):
                     self._response = None
 
     def _handle_event(self, data: dict):
-        if "EventLspUpdated" in data:
-            payload = data["EventLspUpdated"]
-            has_error = any(d.get("severity") == "ERROR" for d in payload.get("diagnostics", []))
-            if has_error:
-                self.lsp_error_detected.emit(payload)
-            else:
-                self.lsp_error_cleared.emit()
-        elif "EventCommandExecuted" in data:
-            payload = data["EventCommandExecuted"]
-            exit_code = payload.get("exit_code")
-            if exit_code is None:
-                exit_code = 0
-            self.command_completed.emit(payload.get("command", ""), exit_code)
-        elif "EventFileEdited" in data:
-            self.file_edited.emit(data["EventFileEdited"].get("filepath", ""))
+        # opencode v2 events: {"type": "session.text.delta", "data": {...}}.
+        # There is no LSP diagnostics event in v2 (lsp_* signals stay defined
+        # but never fire); filesystem.changed replaces the v1 file-edited event.
+        etype = data.get("type", "")
+        payload = data.get("data") or data.get("properties") or {}
+        if not isinstance(payload, dict):
+            payload = {}
+        if etype == "filesystem.changed":
+            fp = payload.get("file") or payload.get("filepath") or payload.get("path")
+            if fp:
+                self.file_edited.emit(str(fp))
+        elif etype == "shell.ended":
+            exit_code = payload.get("exit_code") or payload.get("exitCode") or 0
+            self.command_completed.emit(str(payload.get("command", "")), int(exit_code))
 
     def stop(self):
         self._running = False
