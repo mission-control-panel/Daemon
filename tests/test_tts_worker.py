@@ -5,6 +5,7 @@ import os
 import tempfile
 import wave
 import struct
+from pathlib import Path
 from unittest.mock import patch, MagicMock
 from src.tts_worker import TTSWorker
 
@@ -17,6 +18,10 @@ def _make_wav_bytes(nframes: int = 1000, rate: int = 22050) -> bytes:
         w.setframerate(rate)
         w.writeframes(struct.pack(f"<{nframes}h", *([300] * nframes)))
     return buf.getvalue()
+
+
+def _daemon_tts_temps() -> set[Path]:
+    return set(Path(tempfile.gettempdir()).glob("daemon_tts_*.wav"))
 
 
 class TestTTSWorker:
@@ -145,6 +150,34 @@ class TestTTSWorker:
             result = worker._generate_pyttsx3("test")
             assert result is not None
             assert result.endswith(".wav")
+
+    def test_pyttsx3_failure_removes_temp_file(self):
+        worker = TTSWorker(rate=220)
+        before = _daemon_tts_temps()
+        with patch("pyttsx3.init", side_effect=RuntimeError("boom")):
+            assert worker._generate_pyttsx3("hello") is None
+        assert _daemon_tts_temps() == before
+
+    def test_pitch_filter_wave_exception_removes_temp_file(self, tmp_path):
+        worker = TTSWorker()
+        bad = tmp_path / "bad.wav"
+        bad.write_bytes(b"not a wav")
+        before = _daemon_tts_temps()
+        assert worker._apply_pitch_filter_wave(str(bad)) is None
+        assert _daemon_tts_temps() == before
+
+    def test_process_utterance_cancel_removes_str_temp_source(self):
+        worker = TTSWorker()
+        fd, src = tempfile.mkstemp(suffix=".wav", prefix="daemon_tts_cancel_")
+        os.close(fd)
+        worker._generate_voice = lambda t: src
+        worker._cancel.set()
+        try:
+            worker._process_utterance("hello")
+            assert not os.path.exists(src)
+        finally:
+            if os.path.exists(src):
+                os.remove(src)
 
     def test_clear_empties_queue(self):
         worker = TTSWorker()

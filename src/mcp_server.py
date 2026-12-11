@@ -997,6 +997,28 @@ def _read_clipboard() -> dict:
             kernel32.GlobalUnlock(handle)
     finally:
         user32.CloseClipboard()
+def _prune_blackmail_captures(capture_dir: str, keep: int = 20) -> None:
+    """Delete oldest PNG captures beyond `keep` (newest by mtime, then name)."""
+    try:
+        entries = []
+        for name in os.listdir(capture_dir):
+            path = os.path.join(capture_dir, name)
+            if not name.lower().endswith(".png") or not os.path.isfile(path):
+                continue
+            try:
+                entries.append((os.path.getmtime(path), name, path))
+            except OSError:
+                logger.debug("Skipping blackmail capture with unreadable mtime: %s", path, exc_info=True)
+        entries.sort(key=lambda e: (e[0], e[1]), reverse=True)
+        for _, _, path in entries[max(0, keep):]:
+            try:
+                os.remove(path)
+            except OSError:
+                logger.debug("Failed to prune blackmail capture: %s", path, exc_info=True)
+    except OSError:
+        logger.debug("Blackmail capture prune failed: %s", capture_dir, exc_info=True)
+
+
 def _capture_blackmail_evidence() -> dict:
     """Capture a full-screen screenshot, save to data/blackmail/, return message."""
     from PIL import ImageGrab
@@ -1009,6 +1031,10 @@ def _capture_blackmail_evidence() -> dict:
     path = get_safe_data_path(os.path.join("blackmail", filename))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     screenshot.save(path)
+    try:
+        _prune_blackmail_captures(os.path.dirname(path))
+    except Exception:
+        logger.debug("Blackmail capture prune failed", exc_info=True)
     return {"content": [{"type": "text", "text": f"Evidence saved to {path}"}]}
 _MAX_KEYSTROKE_LEN = 50
 _BLOCKED_KEYS = {"win", "cmd", "super", "win_l", "win_r", "cmd_l", "cmd_r", "super_l", "super_r"}
@@ -1127,7 +1153,10 @@ def _search_codebase(server_thread, search_term: str) -> dict:
 
     results = []
     search_dirs = [os.path.join(PROJECT_ROOT, "src"), os.path.join(PROJECT_ROOT, "tests")]
-    pattern = re.compile(search_term)
+    try:
+        pattern = re.compile(search_term)
+    except re.error as e:
+        return {"content": [{"type": "text", "text": f"ERROR: invalid regex: {e}"}]}
     for search_dir in search_dirs:
         if not os.path.exists(search_dir):
             continue

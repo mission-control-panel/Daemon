@@ -346,3 +346,37 @@ class TestTriggerPetAnimationConsent:
         result = _handle_trigger_pet_animation(t, "fall")
         assert any("blocked" in c["text"] for c in result["content"])
         # We'll accept whatever format is returned
+
+
+class TestSearchCodebaseRegexGuard:
+    def test_invalid_regex_returns_error_text_no_exception(self):
+        mock_thread = Mock(spec=MCPServerThread)
+        result = _handle_search_codebase(mock_thread, "[")
+        assert result["content"][0]["type"] == "text"
+        assert result["content"][0]["text"].startswith("ERROR: invalid regex:")
+
+    def test_valid_regex_still_finds_matches(self, tmp_path, monkeypatch):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "sample.py").write_text("x = needle_value\n")
+        monkeypatch.setattr("src.mcp_server.PROJECT_ROOT", str(tmp_path))
+        mock_thread = Mock(spec=MCPServerThread)
+        result = _handle_search_codebase(mock_thread, "needle_.+")
+        payload = json.loads(result["content"][0]["text"])
+        assert payload and payload[0]["file"].endswith("sample.py")
+
+
+class TestBlackmailCapturePrune:
+    def test_prune_keeps_newest_20_pngs(self, tmp_path):
+        from src.mcp_server import _prune_blackmail_captures
+
+        base = 1_700_000_000
+        for i in range(25):
+            p = tmp_path / f"evidence_{i:02d}.png"
+            p.write_bytes(b"x")
+            os.utime(p, (base + i * 10, base + i * 10))
+
+        _prune_blackmail_captures(str(tmp_path), keep=20)
+
+        remaining = sorted(p.name for p in tmp_path.iterdir())
+        assert remaining == [f"evidence_{i:02d}.png" for i in range(5, 25)]
