@@ -98,7 +98,7 @@
 - **Plan doc**: none (directive-driven; audit backlog in `TODO.md` for later work)
 - **Status**: complete (via PR squash merge, branch `task-8-legacy-cleanup`)
 - **SDD ledger updated**: Yes
-- **Tests**: 917 passed, 2 skipped in 40.5s (gate: green + <50s)
+- **Tests**: 919 passed, 2 skipped in 33.6s (gate: green + <50s)
 - **Commits**: PR squash merge (single commit on master)
 - **Rulings**:
   - `{pet_id}` path templates now formatted at PetWindow call sites; live data copied braced→unbraced and restart-proofed (counts unchanged) before braced originals deleted
