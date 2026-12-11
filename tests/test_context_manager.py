@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 
 
 def _make_manager(tmp_path, memory_facts=None):
-    from src.context_manager import ContextManager
+    from src.llm.context_manager import ContextManager
     from src.memory import Memory
     from src.history import History
 
@@ -55,7 +55,7 @@ class TestEdgeCaseBuildContext:
 
 
 def test_build_user_trigger_has_response_framing():
-    from src.context_manager import ContextManager
+    from src.llm.context_manager import ContextManager
     cm = ContextManager.__new__(ContextManager)
     cm._snapshot = {}
     cm._full_injected = False
@@ -67,7 +67,7 @@ def test_build_user_trigger_has_response_framing():
 
 
 def test_build_autonomous_trigger_has_internal_monologue():
-    from src.context_manager import ContextManager
+    from src.llm.context_manager import ContextManager
     cm = ContextManager.__new__(ContextManager)
     cm._snapshot = {}
     cm._full_injected = False
@@ -79,7 +79,7 @@ def test_build_autonomous_trigger_has_internal_monologue():
 
 
 def test_autonomous_trigger_has_apm_as_primary_signal():
-    from src.context_manager import ContextManager
+    from src.llm.context_manager import ContextManager
     cm = ContextManager.__new__(ContextManager)
     cm._snapshot = {}
     cm._full_injected = False
@@ -90,7 +90,7 @@ def test_autonomous_trigger_has_apm_as_primary_signal():
 
 
 def test_user_trigger_has_apm_as_primary_signal():
-    from src.context_manager import ContextManager
+    from src.llm.context_manager import ContextManager
     cm = ContextManager.__new__(ContextManager)
     cm._snapshot = {}
     cm._full_injected = False
@@ -101,7 +101,7 @@ def test_user_trigger_has_apm_as_primary_signal():
 
 
 def test_autonomous_trigger_includes_screen_text():
-    from src.context_manager import ContextManager
+    from src.llm.context_manager import ContextManager
     cm = ContextManager.__new__(ContextManager)
     cm._snapshot = {}
     cm._full_injected = False
@@ -112,7 +112,7 @@ def test_autonomous_trigger_includes_screen_text():
 
 
 def test_user_trigger_includes_screen_text():
-    from src.context_manager import ContextManager
+    from src.llm.context_manager import ContextManager
     cm = ContextManager.__new__(ContextManager)
     cm._snapshot = {}
     cm._full_injected = False
@@ -127,7 +127,7 @@ def test_user_trigger_includes_screen_text():
 
 def test_trigger_prompt_excludes_skill_content():
     """Verify SKILL.md content is NOT injected into trigger prompts (loaded natively by opencode serve)."""
-    from src.context_manager import ContextManager
+    from src.llm.context_manager import ContextManager
     from pathlib import Path
     cm = ContextManager.__new__(ContextManager)
     cm._snapshot = {}
@@ -151,7 +151,7 @@ def test_trigger_prompt_excludes_skill_content():
 
 def test_build_mixed_bag_prompt_respects_count():
     """Mixed bag prompt embeds the requested item count."""
-    from src.context_manager import ContextManager
+    from src.llm.context_manager import ContextManager
     cm = ContextManager.__new__(ContextManager)
     cm._snapshot = {}
     cm._full_injected = False

@@ -766,7 +766,7 @@ def _handle_get_screen_context(server_thread) -> dict:
         return {"content": [{"type": "text", "text": err}]}
 
     # Import here to avoid circular imports
-    from src.screen_reader import ScreenReader
+    from src.system.screen_reader import ScreenReader
 
     reader = ScreenReader()
     text = reader.get_foreground_text()
@@ -780,7 +780,7 @@ def _handle_get_browser_context(server_thread) -> dict:
         return {"content": [{"type": "text", "text": err}]}
 
     # Import here to avoid circular imports
-    from src.screen_reader import get_browser_url_via_uia
+    from src.system.screen_reader import get_browser_url_via_uia
 
     url = get_browser_url_via_uia()
     if url:

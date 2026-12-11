@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QWidget
 def _make_pw():
     """Build a PetWindow-ish object without touching Qt app."""
     with patch.object(QWidget, '__init__', lambda self, *a, **kw: None):
-        from src.pet_window import PetWindow
+        from src.ui.pet_window import PetWindow
         pw = PetWindow.__new__(PetWindow)
     pw._fsm = MagicMock()
     pw._behavior = MagicMock()

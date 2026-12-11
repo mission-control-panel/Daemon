@@ -511,7 +511,7 @@ class PetWindow(QWidget):
 
     def _get_logical_window_rect(self):
         try:
-            from src.active_window import get_window_rect
+            from src.system.active_window import get_window_rect
             r = get_window_rect(int(self.winId()))
             if r:
                 s = self._scale if hasattr(self, '_scale') and self._scale > 0 else 1.0
@@ -650,7 +650,7 @@ class PetWindow(QWidget):
             self.screen_time = {}
             self.screen_time_date = today
 
-        from src.active_window import get_active_window_title
+        from src.system.active_window import get_active_window_title
         window_title = get_active_window_title()
         if not window_title:
             return
@@ -1100,7 +1100,7 @@ class PetWindow(QWidget):
                 pass
         # Cleanup UIA COM
         try:
-            from src.screen_reader import _cleanup_uia
+            from src.system.screen_reader import _cleanup_uia
             _cleanup_uia()
         except Exception:
             pass
@@ -2439,7 +2439,7 @@ class PetWindow(QWidget):
     def _dispatch_multiplexed(self, modes: list[str]) -> None:
         ide_slug = ""
         if self._ide_mode:
-            from src.active_window import normalize_window_title, get_active_window_title
+            from src.system.active_window import normalize_window_title, get_active_window_title
             ide_slug = normalize_window_title(get_active_window_title())
 
         base = self._context_manager.build_autonomous_trigger(
@@ -2763,7 +2763,7 @@ class PetWindow(QWidget):
         # Compute IDE context slug if pet is in IDE mode
         ide_slug = ""
         if self._ide_mode:
-            from src.active_window import normalize_window_title, get_active_window_title
+            from src.system.active_window import normalize_window_title, get_active_window_title
             ide_slug = normalize_window_title(get_active_window_title())
 
         if is_autonomous:

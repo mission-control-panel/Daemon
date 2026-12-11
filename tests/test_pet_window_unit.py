@@ -2,7 +2,7 @@ import pytest
 import unittest
 from unittest.mock import MagicMock, patch
 from PyQt6.QtWidgets import QSystemTrayIcon
-from src.pet_window import PetWindow
+from src.ui.pet_window import PetWindow
 
 
 @pytest.mark.fast

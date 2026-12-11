@@ -7,7 +7,7 @@ import wave
 import struct
 from pathlib import Path
 from unittest.mock import patch, MagicMock
-from src.tts_worker import TTSWorker
+from src.system.tts_worker import TTSWorker
 
 
 def _make_wav_bytes(nframes: int = 1000, rate: int = 22050) -> bytes:
