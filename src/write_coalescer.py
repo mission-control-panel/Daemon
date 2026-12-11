@@ -74,10 +74,10 @@ class WriteCoalescer:
     def _flush_diary(self):
         if self._diary_store is None:
             return None
-        entries = self._diary_store.get_entries()
-        existing = self._diary_store.read()
-        synced = existing.get("synced", 0) if existing else 0
-        return self._diary_store.write(entries, synced)
+        # DiaryStore.save() snapshots current entries+synced and saves in
+        # one brain.lock acquisition; the old get_entries()->read()->write()
+        # composition let a concurrent append be overwritten (TODO 8 I-1).
+        return self._diary_store.save()
 
     def start(self) -> None:
         if self._timer is not None:

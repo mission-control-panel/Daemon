@@ -200,6 +200,22 @@ def test_threaded_add_diary_entry_loses_nothing(tmp_path):
     assert store.count() == 100
 
 
+def test_save_persists_current_entries_and_preserves_synced(tmp_path):
+    """DiaryStore.save() is the coalescer's atomic flush (TODO 8 I-1):
+    persist the current in-memory entries + synced in one locked save."""
+    import hashlib
+    from src.diary_store import DiaryStore
+    path = str(tmp_path / "diary.json")
+    store = DiaryStore(path)
+    store.write([{"content": "a"}, {"content": "b"}], 5)
+    added = hashlib.sha256(b"save-flush-entry").hexdigest()
+    assert store.add_diary_entry(added)
+    assert store.save() is True
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert [e["content"] for e in raw["diary"]] == ["a", "b", added]
+    assert raw["diary_synced"] == 5
+
+
 def test_diary_store_storage_backend_interface(tmp_path):
     from src.diary_store import DiaryStore
     from src.storage_backend import StorageBackend

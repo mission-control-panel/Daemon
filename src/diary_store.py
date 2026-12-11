@@ -127,6 +127,21 @@ class DiaryStore(StorageBackend):
                 "synced": self._diary_synced,
             }
 
+    def save(self) -> bool:
+        # Atomic flush of the CURRENT in-memory diary (entries+synced) for
+        # WriteCoalescer: migrate+prune+snapshot+save happen in a single
+        # brain.lock acquisition, so an append landing mid-flush can never
+        # be overwritten by a stale snapshot-replace (TODO 8 I-1). Mirrors
+        # Memory.save()/History.save(), whose flush snapshots live state
+        # under brain.lock. `synced` is preserved (the old read()+write()
+        # round-trip set it back to the same value). Whole-list replace
+        # semantics stay in write() for its other callers.
+        with self._brain.lock:
+            self._diary_entries = _migrate_entries(self._diary_entries)
+            self._diary_entries = self.prune(self._diary_entries)
+            self._has_written = True
+            return self._brain.save()
+
     def write(self, entries: list, synced: int) -> bool:
         # Whole replace + save under the RLock; brain.save() re-acquires it
         # on the same thread, so snapshot/replace cannot interleave.
