@@ -139,8 +139,10 @@ FEATURE_TOOL_MAP = {
 class MCPServerThread(QThread):
     """QThread wrapper for FastMCP SSE server."""
     def __init__(self, memory=None, diary_store=None, history=None, config=None,
-                 fsm_bridge=None, action_layer=None, features=None, rag_retriever=None):
+                 fsm_bridge=None, action_layer=None, features=None, rag_retriever=None,
+                 activity_provider=None):
         super().__init__()
+        self._activity_provider = activity_provider
         self._memory = memory
         self._diary_store = diary_store
         self._history = history
@@ -306,6 +308,13 @@ def _create_fastmcp_app(server_thread):
     def get_screen_time() -> dict:
         """Get today's screen time usage per application."""
         return _handle_get_screen_time(server_thread)
+
+    @app.tool()
+    def get_activity_metrics() -> dict:
+        """Live snapshot for dialogue: APM, keystroke/click rates, idle time,
+        typing, active window, pet state, plus machine usage (CPU, memory,
+        uptime) and today's per-app screen time."""
+        return _handle_get_activity_metrics(server_thread)
 
     @app.tool()
     def get_recent_git_diff() -> dict:
@@ -581,6 +590,32 @@ def _handle_get_screen_time(server_thread) -> dict:
     state = load_state()
     screen_time = state.get("screen_time", {})
     return {"content": [{"type": "text", "text": json.dumps(screen_time, indent=2)}]}
+
+
+def _handle_get_activity_metrics(server_thread) -> dict:
+    """Handle get_activity_metrics: pet/user activity + machine usage snapshot.
+
+    Read-only (same tier as get_screen_time): no consent gate. Pet-side
+    values come from the injected activity_provider (PetWindow snapshot);
+    machine values from stdlib samplers; screen-time buckets from state.
+    """
+    from src.system.activity_metrics import get_system_metrics
+    from src.persistence import load_state
+
+    data: dict = {"system": get_system_metrics()}
+    provider = getattr(server_thread, "_activity_provider", None)
+    if callable(provider):
+        try:
+            data["activity"] = provider() or {}
+        except Exception:
+            logger.warning("activity_provider failed", exc_info=True)
+            data["activity"] = {}
+    try:
+        data["screen_time"] = load_state().get("screen_time", {})
+    except Exception:
+        logger.warning("screen_time load failed", exc_info=True)
+        data["screen_time"] = {}
+    return {"content": [{"type": "text", "text": json.dumps(data, indent=2)}]}
 def _handle_get_recent_git_diff(server_thread) -> dict:
     """Handle get_recent_git_diff tool call."""
     import subprocess

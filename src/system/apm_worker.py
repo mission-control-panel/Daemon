@@ -22,8 +22,32 @@ class APMWorker(QThread):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._events: deque = deque(maxlen=APM_WINDOW_SECONDS * 10)
+        self._key_events: deque = deque(maxlen=APM_WINDOW_SECONDS * 10)
+        self._click_events: deque = deque(maxlen=APM_WINDOW_SECONDS * 10)
         self._running = False
         self.apm: int = 0
+
+    def _record(self, kind: str) -> None:
+        now = time.monotonic()
+        self._events.append(now)
+        (self._key_events if kind == "key" else self._click_events).append(now)
+
+    def _per_minute(self, events: deque) -> int:
+        try:
+            snapshot = list(events)
+        except RuntimeError:
+            return 0  # mutated during iteration from a listener thread
+        cutoff = time.monotonic() - APM_WINDOW_SECONDS
+        count = sum(1 for t in snapshot if t >= cutoff)
+        return int(count / (APM_WINDOW_SECONDS / 60))
+
+    @property
+    def keystrokes_per_minute(self) -> int:
+        return self._per_minute(self._key_events)
+
+    @property
+    def clicks_per_minute(self) -> int:
+        return self._per_minute(self._click_events)
 
     def run(self) -> None:
         try:
@@ -34,12 +58,9 @@ class APMWorker(QThread):
 
         logger.debug("Starting pynput listeners")
 
-        def record(_):
-            self._events.append(time.monotonic())
-
         try:
-            kb_listener = keyboard.Listener(on_press=record)
-            ms_listener = mouse.Listener(on_click=lambda *_: record(None))
+            kb_listener = keyboard.Listener(on_press=lambda *_: self._record("key"))
+            ms_listener = mouse.Listener(on_click=lambda *_: self._record("click"))
             kb_listener.start()
             ms_listener.start()
         except Exception as e:
@@ -62,8 +83,9 @@ class APMWorker(QThread):
         while self._running:
             now = time.monotonic()
             cutoff = now - APM_WINDOW_SECONDS
-            while self._events and self._events[0] < cutoff:
-                self._events.popleft()
+            for dq in (self._events, self._key_events, self._click_events):
+                while dq and dq[0] < cutoff:
+                    dq.popleft()
 
             if now - last_emit >= 2.0:
                 self.apm = int(len(self._events) / (APM_WINDOW_SECONDS / 60))

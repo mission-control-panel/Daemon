@@ -3,9 +3,9 @@
 
 # Generated agent tables
 
-- MCP tools (`src/mcp_server.py`, `@app.tool()`): **30**
-- Source files (`src/**/*.py`): **85**
-- Test files (`tests/**/test_*.py`): **105**
+- MCP tools (`src/mcp_server.py`, `@app.tool()`): **31**
+- Source files (`src/**/*.py`): **86**
+- Test files (`tests/**/test_*.py`): **106**
 
 | # | Tool | Gate | Params |
 |---|------|------|--------|
@@ -23,19 +23,20 @@
 | 12 | `browser_navigation` | allow_browser_redirection | url |
 | 13 | `set_log_level` | always allowed | level |
 | 14 | `get_screen_time` | always allowed | — |
-| 15 | `get_recent_git_diff` | always allowed | — |
-| 16 | `set_reminder` | always allowed | message, time_minutes |
-| 17 | `get_reminders` | always allowed | — |
-| 18 | `dismiss_reminder` | always allowed | id |
-| 19 | `query_memory` | always allowed | type, keyword, limit |
-| 20 | `query_semantic_memory` | feature:memory_sync | query, limit |
-| 21 | `get_screen_context` | allow_window_management | — |
-| 22 | `get_browser_context` | allow_browser_redirection | — |
-| 23 | `execute_os_action` | allow_window_management | action, x, y, text, use_clipboard |
-| 24 | `trigger_pet_animation` | allow_intrusive_animations | state |
-| 25 | `uia_get_window_tree` | feature:desktop_interaction | window_handle, max_depth |
-| 26 | `uia_interact_element` | allow_window_management | query, action, text, window_handle |
-| 27 | `vision_capture_screen` | allow_window_management | region, add_grid, add_som |
-| 28 | `vision_click_coordinate` | allow_mouse_interference | x, y, click_type, smooth, duration |
-| 29 | `lsp_get_diagnostics` | feature:code_intelligence | path |
-| 30 | `lsp_get_symbol_info` | feature:code_intelligence | path, line, column |
+| 15 | `get_activity_metrics` | always allowed | — |
+| 16 | `get_recent_git_diff` | always allowed | — |
+| 17 | `set_reminder` | always allowed | message, time_minutes |
+| 18 | `get_reminders` | always allowed | — |
+| 19 | `dismiss_reminder` | always allowed | id |
+| 20 | `query_memory` | always allowed | type, keyword, limit |
+| 21 | `query_semantic_memory` | feature:memory_sync | query, limit |
+| 22 | `get_screen_context` | allow_window_management | — |
+| 23 | `get_browser_context` | allow_browser_redirection | — |
+| 24 | `execute_os_action` | allow_window_management | action, x, y, text, use_clipboard |
+| 25 | `trigger_pet_animation` | allow_intrusive_animations | state |
+| 26 | `uia_get_window_tree` | feature:desktop_interaction | window_handle, max_depth |
+| 27 | `uia_interact_element` | allow_window_management | query, action, text, window_handle |
+| 28 | `vision_capture_screen` | allow_window_management | region, add_grid, add_som |
+| 29 | `vision_click_coordinate` | allow_mouse_interference | x, y, click_type, smooth, duration |
+| 30 | `lsp_get_diagnostics` | feature:code_intelligence | path |
+| 31 | `lsp_get_symbol_info` | feature:code_intelligence | path, line, column |
