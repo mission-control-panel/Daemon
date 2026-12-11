@@ -310,11 +310,13 @@ class TTSWorker(QThread):
         if audio_source is None:
             logger.warning("TTS generated no audio")
             return
+        if isinstance(audio_source, str):
+            temp_files.append(audio_source)
 
         if self._cancel.is_set():
-            if isinstance(audio_source, str):
+            for p in temp_files:
                 try:
-                    os.remove(audio_source)
+                    os.remove(p)
                 except OSError:
                     pass
             return
@@ -327,19 +329,11 @@ class TTSWorker(QThread):
                 temp_files.append(audio_source)
                 result = self._apply_pitch_filter(audio_source)
         elif result is None and isinstance(audio_source, str) and audio_source.endswith(".mp3"):
-            try:
-                os.remove(audio_source)
-            except OSError:
-                pass
             audio_source = self._generate_pyttsx3(text)
             if audio_source:
                 temp_files.append(audio_source)
                 result = self._apply_pitch_filter(audio_source)
-        elif isinstance(audio_source, str):
-            try:
-                os.remove(audio_source)
-            except OSError:
-                pass
+        # else: str source stays in temp_files; tracked cleanup below removes it.
 
         if result is None:
             logger.warning("TTS audio conversion failed")

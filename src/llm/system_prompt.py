@@ -15,6 +15,7 @@ directive is generated from the live MCP tool schema (see
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Iterable
 
@@ -47,7 +48,11 @@ def substitute_placeholders(text: str, memory: dict | None = None) -> str:
     """Fill {user_nickname} etc. from Memory facts; unknown -> default."""
     facts = memory or {}
     for key, default in _PLACEHOLDERS.items():
-        text = text.replace("{" + key + "}", facts.get(key, default))
+        # Legacy facts load verbatim from brain.json (BrainStore._load bypasses
+        # Memory.remember normalization), so flatten newlines at substitution:
+        # a placeholder value must never inject extra prompt lines.
+        value = re.sub(r"[\r\n]+", " ", str(facts.get(key, default))).strip()
+        text = text.replace("{" + key + "}", value)
     return text
 
 

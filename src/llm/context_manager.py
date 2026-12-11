@@ -39,7 +39,7 @@ def build_static_block(mode: str, apm: int, idle_seconds: float = 0.0,
     if persona:
         lines.append(f"  <persona>{_xml_escape(persona)}</persona>")
     lines.extend([
-        f"  <mode>{_xml_escape(mode)}</mode>",
+        f"  <mode>{_xml_escape(mode[:_XML_TRUNCATE])}</mode>",
         f"  <apm>{apm}</apm>",
         f"  <idle_seconds>{int(idle_seconds)}</idle_seconds>",
     ])
@@ -173,12 +173,12 @@ class ContextManager:
         lines = [
             persona_tokens,
             f"[CONTEXT]",
-            f"Mode: {_escape_dynamic(mode, limit=None, single_line=True)}",
+            f"Mode: {_escape_dynamic(mode, single_line=True)}",
             f"APM: {apm}",
             f"Idle: {int(idle_seconds)}s",
         ]
         if ide_slug:
-            lines.append(f"Window: {_escape_dynamic(ide_slug, limit=None, single_line=True)}")
+            lines.append(f"Window: {_escape_dynamic(ide_slug, single_line=True)}")
         if user_input:
             lines.append(f"User: {_escape_dynamic(user_input)}")
         if typing_content:
@@ -217,12 +217,12 @@ class ContextManager:
         lines = [
             persona_tokens,
             f"[CONTEXT - Autonomous]",
-            f"Mode: {_escape_dynamic(mode, limit=None, single_line=True)}",
+            f"Mode: {_escape_dynamic(mode, single_line=True)}",
             f"APM: {apm}",
             f"Idle: {int(idle_seconds)}s",
         ]
         if ide_slug:
-            lines.append(f"Window: {_escape_dynamic(ide_slug, limit=None, single_line=True)}")
+            lines.append(f"Window: {_escape_dynamic(ide_slug, single_line=True)}")
         if typing_content:
             lines.append(f"Typing:\n{_escape_dynamic(typing_content)}")
         if screen_text:
@@ -248,13 +248,13 @@ class ContextManager:
     def build_context(self, mode: str, user_input: str = "", apm: int = 0,
                       idle_seconds: float = 0.0, typing_content: str = "",
                       screen_text: str = "") -> str:
-        parts = [f"Mode: {_escape_dynamic(mode, limit=None, single_line=True)}"]
+        parts = [f"Mode: {_escape_dynamic(mode, single_line=True)}"]
         parts.append(f"APM: {apm}")
         if idle_seconds > 0:
             parts.append(f"(idle {int(idle_seconds)}s)")
         window = self._snapshot.get("active_window", "")
         if window:
-            parts.append(f'Window: "{_escape_dynamic(window, limit=None, single_line=True)}"')
+            parts.append(f'Window: "{_escape_dynamic(window, single_line=True)}"')
         mem_block = self._get_memory_block()
         if mem_block:
             parts.append(mem_block)
@@ -307,7 +307,7 @@ class ContextManager:
             persona_tokens,
             "You are in ACTIVE CODING ASSISTANT MODE.",
             f"PERSONA: You are Kenny — a snarky hyperactive code reviewer.",
-            f"IDE: {_escape_dynamic(ide_slug, limit=None, single_line=True)}. APM: {apm}.",
+            f"IDE: {_escape_dynamic(ide_slug, single_line=True)}. APM: {apm}.",
             depth,
             "",
             "TASK: Analyze the code on screen. Identify bugs, issues, improvements, enhancements.",
