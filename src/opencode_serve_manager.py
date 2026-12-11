@@ -155,8 +155,10 @@ def _rotate_spawn_log(path: str, max_bytes: int = _SPAWN_LOG_MAX_BYTES) -> None:
         for src, dst in ((path + ".1", path + ".2"), (path, path + ".1")):
             try:
                 os.replace(src, dst)
-            except OSError:
+            except FileNotFoundError:
                 pass
+            except OSError as e:
+                logger.debug("[serve] spawn log rotation step failed (%s -> %s): %s", src, dst, e)
     except OSError as e:
         logger.debug("[serve] spawn log rotation skipped: %s", e)
 
