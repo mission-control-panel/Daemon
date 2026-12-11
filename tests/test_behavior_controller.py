@@ -219,19 +219,8 @@ class TestBehaviorControllerGuardLogic(unittest.TestCase):
 class TestBehaviorControllerEngagementTracking(unittest.TestCase):
     """Task 1: Engagement tracking backoff."""
 
-    def test_engaged_restores_interval(self):
-        controller = _make_controller()
-        controller._current_interval = 120.0
-        controller.on_output_displayed(engaged=True)
-        controller.on_output_displayed(engaged=True)
-        self.assertEqual(controller._current_interval, 15.0)  # BASE_INTERVAL_SEC
-
-    def test_silence_increases_interval(self):
-        from src.constants import SILENCE_THRESHOLD, BASE_INTERVAL_SEC
-        controller = _make_controller()
-        for _ in range(SILENCE_THRESHOLD + 1):
-            controller.on_output_displayed(engaged=False)
-        self.assertGreater(controller._current_interval, BASE_INTERVAL_SEC)
+    # TODO 19: _current_interval backoff deleted (write-only; tick uses
+    # ACTIVE_CHAT_INTERVAL_SEC/chattiness). Counter tracking remains:
 
     def test_mixed_engaged_silence_tracking(self):
         controller = _make_controller()
@@ -241,13 +230,10 @@ class TestBehaviorControllerEngagementTracking(unittest.TestCase):
         self.assertEqual(controller.consecutive_silent, 1)
 
     def test_on_user_input_resets_engagement(self):
-        from src.constants import BASE_INTERVAL_SEC
         controller = _make_controller()
         controller._consecutive_silent = 10
-        controller._current_interval = 120.0
         controller.on_user_input()
         self.assertEqual(controller.consecutive_silent, 0)
-        self.assertEqual(controller.current_interval, BASE_INTERVAL_SEC)
 
 
 class TestBehaviorControllerBoredomBackoff(unittest.TestCase):
@@ -358,6 +344,19 @@ class TestBehaviorControllerEventBus(unittest.TestCase):
         self.assertEqual(len(received), 1)
         self.assertEqual(received[0].data["old_emotion"], "MIRTH")
         self.assertEqual(received[0].data["new_emotion"], "DEVOTION")
+
+    def test_tick_emotion_shift_applies_to_animator(self):
+        """System emotion reaches the animator (not just the event bus)."""
+        animator = MagicMock()
+        controller = _make_controller(animator=animator)
+        controller._emotion_timer_sec = 999
+        controller._current_emotion = Emotion.MIRTH
+
+        with patch.object(controller, "_evaluate_emotion", return_value=Emotion.DEVOTION):
+            with patch("src.autonomy.behavior_controller.get_active_window_title", return_value="Some app"):
+                controller.tick(1.0)
+
+        animator.set_emotion.assert_called_once_with(Emotion.DEVOTION)
 
     def test_autonomous_trigger_event_published(self):
         """Chat trigger publishes AUTONOMOUS_TRIGGER_FIRED."""

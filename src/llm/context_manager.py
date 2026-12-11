@@ -97,21 +97,11 @@ class ContextManager:
         self._history = history
         self._rag_retriever = rag_retriever
         self._snapshot: dict = {}
-        self._cached_prompt: str | None = None
-        self._cache_key: tuple | None = None
 
     def _invalidate_cache(self) -> None:
-        self._cached_prompt = None
-        self._cache_key = None
-
-    def _build_cache_key(self, prefix: str, mode: str, user_input: str = "",
-                         apm: int = 0, idle_seconds: float = 0.0,
-                         typing_content: str = "", screen_text: str = "",
-                         ide_slug: str = "") -> tuple:
-        return (prefix, mode, user_input, _apm_bucket(apm), int(idle_seconds),
-                hash(typing_content) if typing_content else "",
-                hash(screen_text) if screen_text else "",
-                ide_slug or "")
+        # No prompt cache anymore (deleted: key excluded memory contents,
+        # so persona facts went stale). Kept as a no-op for callers/tests.
+        pass
 
     def _get_memory_block(self) -> str:
         facts = self._memory.get_all() if getattr(self, "_memory", None) else {}
@@ -162,12 +152,6 @@ class ContextManager:
                            idle_seconds: float, typing_content: str = "",
                            screen_text: str = "",
                            ide_slug: str = "") -> str:
-        key = self._build_cache_key("user", mode, user_input, apm, idle_seconds,
-                                     typing_content, screen_text,
-                                     ide_slug)
-        if key == self._cache_key and self._cached_prompt:
-            return self._cached_prompt
-
         persona_tokens = self._build_persona_tokens()
 
         lines = [
@@ -188,30 +172,20 @@ class ContextManager:
         lines.append("")
         fsm_list = ", ".join(sorted(FSM_ACTIONS))
         expr_list = ", ".join(sorted(EXPRESSION_ACTIONS))
-        vs_list = ", ".join(sorted(VISUAL_STATES))
         lines.append(
             "Respond as Kenny, the trained desktop pet personality. "
             "Output ONLY a JSON array: "
             '[{"dialogue": "...", "thought": "...", "type": "typing_reaction|observation|intel_roast|idle_thought", '
             f'"action": "<one of: {fsm_list} or {expr_list}>", '
-            f'"visual_state": "<one of: {vs_list}>", '
             '"priority": 1-5}]'
-            " — include action and/or visual_state (at least one required)."
+            " — include action (required)."
         )
-        self._cached_prompt = "\n".join(lines)
-        self._cache_key = key
-        return self._cached_prompt
+        return "\n".join(lines)
 
     def build_autonomous_trigger(self, mode: str, apm: int,
                                   idle_seconds: float, typing_content: str = "",
                                   screen_text: str = "",
                                   ide_slug: str = "") -> str:
-        key = self._build_cache_key("auto", mode, "", apm, idle_seconds,
-                                     typing_content, screen_text,
-                                     ide_slug)
-        if key == self._cache_key and self._cached_prompt:
-            return self._cached_prompt
-
         persona_tokens = self._build_persona_tokens()
 
         lines = [
@@ -230,20 +204,16 @@ class ContextManager:
         lines.append("")
         fsm_list = ", ".join(sorted(FSM_ACTIONS))
         expr_list = ", ".join(sorted(EXPRESSION_ACTIONS))
-        vs_list = ", ".join(sorted(VISUAL_STATES))
         lines.append(
             "[This is an internal monologue — you are NOT responding to the user.] "
             "Think as Kenny, the trained desktop pet personality. "
             "Output ONLY a JSON array: "
             '[{"dialogue": "...", "thought": "...", "type": "typing_reaction|observation|intel_roast|idle_thought", '
             f'"action": "<one of: {fsm_list} or {expr_list}>", '
-            f'"visual_state": "<one of: {vs_list}>", '
             '"priority": 1-5}]'
-            " — include action and/or visual_state (at least one required)."
+            " — include action (required)."
         )
-        self._cached_prompt = "\n".join(lines)
-        self._cache_key = key
-        return self._cached_prompt
+        return "\n".join(lines)
 
     def build_context(self, mode: str, user_input: str = "", apm: int = 0,
                       idle_seconds: float = 0.0, typing_content: str = "",

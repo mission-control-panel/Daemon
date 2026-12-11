@@ -117,29 +117,38 @@ class AutonomousResponseManager(QObject):
         self._decay_timer.stop()
         self._save()
 
+    def _read_items(self, path: str) -> list:
+        from datetime import timedelta
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        cutoff = datetime.now() - timedelta(days=7)
+        pools_data = data.get("pools", {}) if isinstance(data, dict) else {}
+        pool_data = pools_data.get("thought_pool", {})
+        items = pool_data.get("items", [])
+        filtered = []
+        for item in items:
+            last_used_str = item.get("last_used") if isinstance(item, dict) else None
+            if last_used_str:
+                try:
+                    last_used = datetime.fromisoformat(last_used_str)
+                    if last_used < cutoff:
+                        continue
+                except (ValueError, TypeError):
+                    pass
+            filtered.append(item)
+        return filtered
+
     def _load(self):
         try:
-            from datetime import timedelta
-            data = json.loads(Path(self._cache_path).read_text(encoding="utf-8"))
-            cutoff = datetime.now() - timedelta(days=7)
-            pools_data = data.get("pools", {})
-            pool_data = pools_data.get("thought_pool", {})
-            items = pool_data.get("items", [])
-            filtered = []
-            for item in items:
-                last_used_str = item.get("last_used")
-                if last_used_str:
-                    try:
-                        last_used = datetime.fromisoformat(last_used_str)
-                        if last_used < cutoff:
-                            continue
-                    except (ValueError, TypeError):
-                        pass
-                filtered.append(item)
-            self.thought_pool.load_items(filtered)
-            logger.info("Loaded thought pool: %d items", self.thought_pool.remaining())
-        except (FileNotFoundError, json.JSONDecodeError, ValueError) as e:
-            logger.warning("Failed to load response cache: %s", e)
+            filtered = self._read_items(self._cache_path)
+        except (FileNotFoundError, json.JSONDecodeError, ValueError, OSError):
+            try:
+                filtered = self._read_items(self._cache_path + ".bak")
+                logger.warning("Response cache main unreadable; recovered from .bak")
+            except (FileNotFoundError, json.JSONDecodeError, ValueError, OSError) as e:
+                logger.warning("Failed to load response cache: %s", e)
+                return
+        self.thought_pool.load_items(filtered)
+        logger.info("Loaded thought pool: %d items", self.thought_pool.remaining())
 
     def _save(self):
         try:
@@ -153,14 +162,19 @@ class AutonomousResponseManager(QObject):
                 }
             }
             tmp = self._cache_path + ".tmp"
-            if os.path.exists(self._cache_path):
-                try:
-                    os.replace(self._cache_path, self._cache_path + ".bak")
-                except OSError:
-                    pass
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            # Replace main first, then copy to .bak: main exists at every
+            # instant, so a crash mid-save never leaves an empty slot.
             os.replace(tmp, self._cache_path)
+            bak_tmp = self._cache_path + ".bak.tmp"
+            with open(bak_tmp, "wb") as f:
+                f.write(Path(self._cache_path).read_bytes())
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(bak_tmp, self._cache_path + ".bak")
         except Exception as e:
             logger.warning("Failed to save response cache: %s", e)
 

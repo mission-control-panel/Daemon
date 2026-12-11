@@ -105,13 +105,27 @@ class TestPersistenceEdgeCases:
         assert result == {"mood": 0, "interactions": 0, "runtime_seconds": 0, "skill_greeted": False, "first_run_done": False, "screen_time": {}, "screen_time_date": ""}
 
     def test_bak_created_on_save(self, tmp_path):
+        # TODO 5: .bak is copied from the new main on EVERY save (was:
+        # created only by moving the old main, so a first save left none).
         from src.persistence import save_state
         from pathlib import Path
         path = str(tmp_path / "state.json")
         save_state({"mood": 1}, path)
-        assert not Path(path + ".bak").exists()
+        assert Path(path + ".bak").exists()
         save_state({"mood": 2}, path)
         assert Path(path + ".bak").exists()
+
+    def test_load_recovers_from_bak_when_main_missing_or_corrupt(self, tmp_path):
+        # TODO 5: crash-window recovery via .bak fallback.
+        from src.persistence import save_state, load_state
+        import os
+        path = str(tmp_path / "state.json")
+        save_state({"mood": 7, "interactions": 3}, path)
+        os.remove(path)
+        assert load_state(path)["mood"] == 7
+        with open(path, "w") as f:
+            f.write("{not json")
+        assert load_state(path)["mood"] == 7
 
     def test_save_and_load_special_types(self, tmp_path):
         from src.persistence import save_state, load_state

@@ -114,7 +114,9 @@ class OllamaWorker(QThread):
                 if not self._retried:
                     logger.info("run: retrying with simplified prompt")
                     self._retried = True
-                    messages[1] = {
+                    # TODO 8: no-tools path leaves messages at len 1 —
+                    # messages[1] raised IndexError and killed the retry.
+                    retry_msg = {
                         "role": "user",
                         "content": self._prompt + (
                             "\n\nIMPORTANT: You MUST output a real in-character response. "
@@ -122,6 +124,10 @@ class OllamaWorker(QThread):
                             "Write a proper short dialogue as Kenny the pet."
                         )
                     }
+                    if len(messages) > 1:
+                        messages[1] = retry_msg
+                    else:
+                        messages.append(retry_msg)
                     result = self._chat_completion(messages)
                     if result:
                         items = self._parse_response(result)
@@ -391,158 +397,16 @@ class OllamaWorker(QThread):
         self.error_occurred.emit(msg)
 
     def _parse_response(self, raw: str) -> list[dict] | None:
+        """Parse via the shared parser (lenient policy: normalize + free-form)."""
         if not raw or not raw.strip():
-            logger.debug("_parse_response: empty input")
             return None
-        from src.constants import MAX_RESPONSE_CHARS
-        if len(raw) > MAX_RESPONSE_CHARS:
-            logger.debug("_parse_response: truncated from %d to %d", len(raw), MAX_RESPONSE_CHARS)
-            raw = raw[:MAX_RESPONSE_CHARS]
-        text = raw.strip()
-        if text.startswith("```"):
-            lines = text.splitlines()
-            inner = []
-            in_fence = False
-            for line in lines:
-                if line.strip().startswith("```") and not in_fence:
-                    in_fence = True; continue
-                if line.strip().startswith("```") and in_fence:
-                    break
-                if in_fence:
-                    inner.append(line)
-            if inner:
-                logger.debug("_parse_response: stripped code fence, %d chars -> %d chars", len(text), len(inner))
-                text = "\n".join(inner).strip()
-
-        # Strategy 1: direct JSON parse
-        try:
-            items = json.loads(text)
-            if isinstance(items, list):
-                validated = [self._normalize_item(i) for i in items if isinstance(i, dict)]
-                if validated:
-                    logger.debug("_parse_response: strategy 1 (direct) OK, %d items", len(validated))
-                    return validated
-            if isinstance(items, dict):
-                logger.debug("_parse_response: strategy 1 (single object) OK")
-                return [self._normalize_item(items)]
-        except json.JSONDecodeError as e:
-            logger.debug("_parse_response: strategy 1 failed: %s", e)
-
-        # Strategy 2: find JSON array via bracket matching
-        start = text.find("[")
-        if start != -1:
-            end = text.rfind("]")
-            if end != -1 and end > start:
-                candidate = text[start:end + 1]
-                logger.debug("_parse_response: strategy 2 bracket start=%d end=%d candidate_len=%d candidate_preview='%s'",
-                              start, end, len(candidate), candidate[:100].replace("\n", "\\n"))
-                try:
-                    items = json.loads(candidate)
-                    if isinstance(items, list):
-                        validated = [self._normalize_item(i) for i in items if isinstance(i, dict)]
-                        if validated:
-                            logger.debug("_parse_response: strategy 2 (bracket) OK, %d items", len(validated))
-                            return validated
-                except json.JSONDecodeError as e:
-                    logger.debug("_parse_response: strategy 2 bracket JSON parse failed: %s", e)
-            else:
-                logger.debug("_parse_response: strategy 2 found '[' at %d but no matching ']'", start)
-
-        # Strategy 3: single object
-        start = text.find("{")
-        if start != -1:
-            end = text.rfind("}")
-            if end != -1 and end > start:
-                candidate = text[start:end + 1]
-                logger.debug("_parse_response: strategy 3 object start=%d end=%d", start, end)
-                try:
-                    obj = json.loads(candidate)
-                    if isinstance(obj, dict):
-                        logger.debug("_parse_response: strategy 3 (single object) OK")
-                        return [self._normalize_item(obj)]
-                except json.JSONDecodeError as e:
-                    logger.debug("_parse_response: strategy 3 failed: %s", e)
-
-        # Strategy 4: JSONL
-        items = []
-        for line in text.splitlines():
-            line = line.strip()
-            if line.startswith("{"):
-                try:
-                    obj = json.loads(line)
-                    if isinstance(obj, dict):
-                        items.append(self._normalize_item(obj))
-                except json.JSONDecodeError:
-                    pass
-        if items:
-            logger.debug("_parse_response: strategy 4 (JSONL) OK, %d items", len(items))
-            return items
-
-        # Strategy 5: free-form fallback
-        truncated = raw[:400].strip()
-        if truncated:
-            logger.debug("_parse_response: strategy 5 (free-form fallback, chars=%d)", len(truncated))
-            return [self._normalize_item({"dialogue": truncated, "action": "idle", "type": "observation",
-                     "priority": 3, "thought": ""})]
-        logger.debug("_parse_response: all strategies failed")
-        return []
+        from src.llm.response_parsing import parse_llm_response
+        result = parse_llm_response(raw, freeform_fallback=True, normalize=True)
+        return result if result is not None else []
 
     def _normalize_item(self, item: dict) -> dict:
-        normalized = {
-            "dialogue": "",
-            "action": "idle",
-            "type": "observation",
-            "priority": 3,
-            "thought": ""
-        }
-        if "thought" in item:
-            normalized["thought"] = str(item["thought"])
-        elif "reasoning" in item:
-            normalized["thought"] = str(item["reasoning"])
-            
-        raw_dialogue = item.get("dialogue") or item.get("content") or item.get("response") or item.get("message") or ""
-        if isinstance(raw_dialogue, list):
-            msg_texts = []
-            for d in raw_dialogue:
-                if isinstance(d, dict):
-                    role = str(d.get("role") or d.get("speaker") or "").lower()
-                    content = d.get("content") or d.get("text") or ""
-                    if role in ("assistant", "me", "kenny", "pet", "response"):
-                        msg_texts.append(str(content))
-                    elif not role:
-                        msg_texts.append(str(content))
-                elif isinstance(d, str):
-                    msg_texts.append(d)
-            if msg_texts:
-                normalized["dialogue"] = " ".join(msg_texts)
-            else:
-                normalized["dialogue"] = str(raw_dialogue)
-        elif isinstance(raw_dialogue, dict):
-            normalized["dialogue"] = str(raw_dialogue.get("content") or raw_dialogue.get("text") or raw_dialogue)
-        else:
-            normalized["dialogue"] = str(raw_dialogue)
-            
-        normalized["dialogue"] = normalized["dialogue"].strip()
-        
-        raw_action = item.get("action")
-        if isinstance(raw_action, str):
-            normalized["action"] = raw_action
-        elif isinstance(raw_action, list) and raw_action:
-            normalized["action"] = str(raw_action[0])
-        
-        raw_type = item.get("type")
-        if isinstance(raw_type, str):
-            normalized["type"] = raw_type
-            
-        try:
-            normalized["priority"] = int(item.get("priority", 3))
-        except (ValueError, TypeError):
-            pass
-            
-        if "brain_update" in item:
-            normalized["brain_update"] = item["brain_update"]
-            
-        return normalized
+        from src.llm.response_parsing import normalize_item
+        return normalize_item(item)
 
     def _get_user_nickname(self) -> str:
         if self.parent() and hasattr(self.parent(), "_memory"):
@@ -567,9 +431,8 @@ class OllamaWorker(QThread):
         return len(valid) > 0
 
     def _extract_brain_update(self, items: list[dict]) -> None:
-        emitted = False
-        for item in items:
-            bu = item.pop("brain_update", None)
-            if bu is not None and not emitted:
-                self.brain_update_ready.emit(bu)
-                emitted = True
+        """Pop brain_update keys; emit the first one found."""
+        from src.llm.response_parsing import pop_brain_update
+        bu = pop_brain_update(items)
+        if bu is not None:
+            self.brain_update_ready.emit(bu)

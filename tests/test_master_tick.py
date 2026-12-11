@@ -51,12 +51,11 @@ def test_behavior_tick_receives_delta():
     assert 0.5 < dt < 2.0
 
 
-def test_exception_in_behavior_bubbles_up():
+def test_exception_in_behavior_is_swallowed():
+    # TODO 14: re-raising crash-looped the QTimer every tick; the tick
+    # must log and return so the next tick can succeed.
     pw = _make_pw()
     pw._behavior.tick.side_effect = ValueError("boom")
-    try:
-        pw._master_tick()
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("ValueError did not propagate")
+    pw._master_tick()  # must not raise
+    pw._behavior.tick.side_effect = None
+    pw._master_tick()  # recovers on the next tick

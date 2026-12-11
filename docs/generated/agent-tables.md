@@ -3,9 +3,9 @@
 
 # Generated agent tables
 
-- MCP tools (`src/mcp_server.py`, `@app.tool()`): **31**
-- Source files (`src/**/*.py`): **68**
-- Test files (`tests/**/test_*.py`): **106**
+- MCP tools (`src/mcp_server.py`, `@app.tool()`): **29**
+- Source files (`src/**/*.py`): **65**
+- Test files (`tests/**/test_*.py`): **105**
 
 | # | Tool | Gate | Params |
 |---|------|------|--------|
@@ -38,5 +38,3 @@
 | 27 | `uia_interact_element` | allow_window_management | query, action, text, window_handle |
 | 28 | `vision_capture_screen` | allow_window_management | region, add_grid, add_som |
 | 29 | `vision_click_coordinate` | allow_mouse_interference | x, y, click_type, smooth, duration |
-| 30 | `lsp_get_diagnostics` | feature:code_intelligence | path |
-| 31 | `lsp_get_symbol_info` | feature:code_intelligence | path, line, column |

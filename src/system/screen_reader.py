@@ -21,7 +21,23 @@ _last_screen_hash: str | None = None
 # UIA text cache for overlay caching
 _cached_uia_text: str | None = None
 _cached_uia_timestamp: float | None = None
+_cached_uia_key: tuple | None = None
 _CACHE_TTL_SECONDS = 5.0
+
+
+def _foreground_key() -> tuple[int, str]:
+    """(hwnd, title) of the foreground window — the cache identity.
+
+    Sending one window's cached text as another window's screen context
+    (after a switch within the TTL) fed wrong text to prompts.
+    """
+    try:
+        import ctypes
+        hwnd = int(ctypes.windll.user32.GetForegroundWindow() or 0)
+        title = get_text_via_wm_gettext() if hwnd else ""
+        return (hwnd, title)
+    except Exception:
+        return (0, "")
 
 
 def _get_uia_automation():
@@ -66,7 +82,7 @@ def _walk_for_text(automation, element, depth: int = 0) -> str:
                 text = text_range.GetText(-1) or ""
                 if text.strip():
                     return text.strip()[:2000]
-        val_pattern = element.GetCurrentPattern(10018)
+        val_pattern = element.GetCurrentPattern(10002)
         if val_pattern:
             val = val_pattern.CurrentValue or ""
             if val.strip() and len(val) > 10:
@@ -148,7 +164,7 @@ def get_browser_url_via_uia() -> str:
             condition = automation.CreatePropertyCondition(30003, 50002)
             edit_element = element.FindFirst(4, condition)
             if edit_element:
-                value_pattern = edit_element.GetCurrentPattern(10018)
+                value_pattern = edit_element.GetCurrentPattern(10002)
                 if value_pattern:
                     url = value_pattern.CurrentValue or ""
                     if url and (url.startswith("http") or url.startswith("www")):
@@ -161,7 +177,7 @@ def get_browser_url_via_uia() -> str:
         child = walker.GetFirstChildElement(element)
         while child:
             try:
-                value_pattern = child.GetCurrentPattern(10018)
+                value_pattern = child.GetCurrentPattern(10002)
                 if value_pattern:
                     url = value_pattern.CurrentValue or ""
                     if url and (url.startswith("http") or url.startswith("www")):
@@ -264,18 +280,27 @@ def prefetch_uia() -> None:
     This will fetch text from UI or fallback methods and store it in the module-level
     cache for subsequent calls within the TTL window.
     """
-    global _cached_uia_text, _cached_uia_timestamp
+    global _cached_uia_text, _cached_uia_timestamp, _cached_uia_key
     if not sys.platform.startswith("win"):
         _cached_uia_text = None
         _cached_uia_timestamp = None
+        _cached_uia_key = None
         return
-    
+
     raw_text = get_text_via_uia()
     if not raw_text:
         raw_text = get_text_via_wm_gettext()
-    
-    _cached_uia_text = raw_text[:2000] if raw_text else ""
+
+    if not raw_text:
+        # Never cache "": a transient UIA failure must not mask the
+        # WM_GETTEXT fallback for the whole TTL.
+        _cached_uia_text = None
+        _cached_uia_timestamp = None
+        _cached_uia_key = None
+        return
+    _cached_uia_text = raw_text[:2000]
     _cached_uia_timestamp = time.time()
+    _cached_uia_key = _foreground_key()
 
 
 def get_cached_uia() -> str | None:
@@ -284,23 +309,24 @@ def get_cached_uia() -> str | None:
     Returns the cached text if it was stored within the last 5 seconds.
     If the cache is expired or empty, returns None.
     """
-    global _cached_uia_text, _cached_uia_timestamp
+    global _cached_uia_text, _cached_uia_timestamp, _cached_uia_key
     if _cached_uia_text is not None and _cached_uia_timestamp is not None:
         now = time.time()
-        if now - _cached_uia_timestamp <= _CACHE_TTL_SECONDS:
+        if now - _cached_uia_timestamp <= _CACHE_TTL_SECONDS and _cached_uia_key == _foreground_key():
             return _cached_uia_text
-        else:
-            # Expired, reset cache
-            _cached_uia_text = None
-            _cached_uia_timestamp = None
+        # Expired or foreground window changed, reset cache
+        _cached_uia_text = None
+        _cached_uia_timestamp = None
+        _cached_uia_key = None
     return None
 
 
 def clear_uia_cache() -> None:
     """Clear the UIA cache (internal)."""
-    global _cached_uia_text, _cached_uia_timestamp
+    global _cached_uia_text, _cached_uia_timestamp, _cached_uia_key
     _cached_uia_text = None
     _cached_uia_timestamp = None
+    _cached_uia_key = None
 
 
 class ScreenReader:

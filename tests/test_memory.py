@@ -188,7 +188,8 @@ class TestMemoryEdgeCases:
         mem = Memory(path=str(tmp_path / "mem.json"))
         long_val = "x" * 10001
         mem.remember("long", long_val)
-        assert mem.recall("long") == long_val
+        # TODO 15: stored values capped at 1500 chars.
+        assert mem.recall("long") == long_val[:1500]
 
     def test_forget_marks_empty_state(self, tmp_path):
         from src.memory import Memory
@@ -336,6 +337,24 @@ def test_remember_normalizes_embedded_newlines(tmp_path):
     assert mem.get_all() == {"key": "line1 line2 line3"}
     assert mem.recall("key") == "line1 line2 line3"
     assert mem.recall("ke\ny") == "line1 line2 line3"
+
+
+def test_remember_truncates_long_values(tmp_path):
+    mem, _ = _make_memory(tmp_path)
+    mem.remember("big", "x" * 5000)
+    assert len(mem.recall("big")) == 1500
+
+
+def test_cap_evicts_oldest_not_alphabetically_first(tmp_path):
+    mem, _ = _make_memory(tmp_path)
+    mem.remember("zz_oldest", "first")
+    for i in range(60):
+        mem.remember(f"k{i:02d}", f"v{i}")
+    mem.remember("aaa_newest", "should stay")
+    facts = mem.get_all()
+    assert facts.get("aaa_newest") == "should stay"
+    assert "zz_oldest" not in facts
+    assert len(facts) == 50
 
 
 def test_forget_uses_normalized_key(tmp_path):

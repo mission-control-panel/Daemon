@@ -79,8 +79,10 @@ class EmbeddingEngine:
         """Dependency-free fallback for offline operation and tests."""
         values = [0.0] * self.dimension
         words = text.casefold().split()
-        for index, word in enumerate(words):
-            digest = hashlib.sha256(f"{index}:{word}".encode("utf-8")).digest()
+        for word in words:
+            # Word-only hash (bag of words): position must not matter,
+            # or "programming python" would not match "python programming".
+            digest = hashlib.sha256(word.encode("utf-8")).digest()
             for offset in range(0, len(digest), 4):
                 bucket = int.from_bytes(digest[offset:offset + 4], "big") % self.dimension
                 values[bucket] += 1.0 if digest[offset] & 1 else -1.0

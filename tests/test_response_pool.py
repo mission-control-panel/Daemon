@@ -76,6 +76,23 @@ def test_refilling_flag_set_when_request_refill_fires():
     assert pool._refilling is True
 
 
+def test_add_items_preserves_context_hash_for_stale_expiry(qapp):
+    # TODO 22: add_items rebuilt dicts without context_hash, so the
+    # stale-context expiry in draw_by_type never fired for refill items.
+    from src.autonomy.response_pool import ThoughtPool
+    pool = ThoughtPool(max_size=10, threshold=1, refill_count=5)
+    pool.add_items([{
+        "dialogue": "stale context unique line", "type": "idle_thought",
+        "action": "idle", "priority": 5, "context_hash": "hash_1",
+        "thought": "note",
+    }])
+    assert pool._items[0].get("context_hash") == "hash_1"
+    assert pool._items[0].get("thought") == "note"
+    for _ in range(3):
+        assert pool.draw_by_type("idle_thought", current_context_hash="other") == []
+    assert pool._items == []
+
+
 def test_refilling_flag_cleared_after_on_refill_result():
     """ThoughtPool._refilling must be False after on_refill_result completes."""
     from src.autonomy.response_pool import ThoughtPool

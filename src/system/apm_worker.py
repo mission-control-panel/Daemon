@@ -21,9 +21,10 @@ class APMWorker(QThread):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self._events: deque = deque(maxlen=APM_WINDOW_SECONDS * 10)
-        self._key_events: deque = deque(maxlen=APM_WINDOW_SECONDS * 10)
-        self._click_events: deque = deque(maxlen=APM_WINDOW_SECONDS * 10)
+        # 60 events/sec headroom: *10 saturated counted APM at 600/min.
+        self._events: deque = deque(maxlen=APM_WINDOW_SECONDS * 60)
+        self._key_events: deque = deque(maxlen=APM_WINDOW_SECONDS * 60)
+        self._click_events: deque = deque(maxlen=APM_WINDOW_SECONDS * 60)
         self._running = False
         self.apm: int = 0
 

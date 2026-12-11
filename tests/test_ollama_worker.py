@@ -27,6 +27,26 @@ class TestOllamaWorker:
         assert hasattr(worker, "tool_call_requested")
 
     @patch("src.llm.ollama_worker.requests.post")
+    def test_retry_after_garbage_reply_sends_second_chat(self, mock_post):
+        # TODO 8: no-tools path leaves messages at len 1; retry wrote
+        # messages[1] -> IndexError, second chat never sent.
+        def resp(content):
+            r = MagicMock(status_code=200)
+            r.json.return_value = {"message": {"role": "assistant", "content": content}}
+            return r
+        mock_post.side_effect = [
+            resp("..."),
+            resp('[{"dialogue": "hello", "thought": "hi", "type": "observation", "priority": 3}]'),
+        ]
+        results = []
+        worker = OllamaWorker(prompt="test prompt", pet_id="kenny")
+        worker.response_ready.connect(lambda items: results.append(items))
+        worker.run()
+        assert mock_post.call_count == 2
+        assert len(results) == 1
+        assert results[0][0]["dialogue"] == "hello"
+
+    @patch("src.llm.ollama_worker.requests.post")
     def test_handles_tool_calls_and_returns_content(self, mock_post):
         mock_resp1 = MagicMock()
         mock_resp1.status_code = 200
