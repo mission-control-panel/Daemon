@@ -5,7 +5,7 @@ Source: full-repo audit 2026-12-11 (read-only, ponytail-audit). Work these after
 ## Must fix
 
 - [x] **0. Settings dialog does not open** — **RESOLVED 2026-12-11**
-  Root cause was the pre-PR44 `current_mode()` TypeError (Settings crashed on open in the 10:45 instance log, 10:58:51/52). Fixed in PR #44 (`current_mode` is a property). Verified live afterwards: current instance logged `Capability settings updated by user` at 11:07:51 (Settings opened, saved, config intact). No code change needed here; kept as the record.
+  Root cause was the pre-PR44 `current_mode()` TypeError (the property was called as a method in `_open_settings`, crashing Settings on open; fixed in PR #44, commit `90e93cc`). Verified live afterwards: the post-fix instance logged `Capability settings updated by user` at 11:07:51 (`logs/daemon_2026-12-11_11-05-52.log:197`) — Settings opened and saved. No code change needed here; kept as the record.
 - [ ] **1. Brain file saves can corrupt or lose data** (`src/brain_store.py:55-75`, `src/write_coalescer.py:50-66`)
   No lock; shared `.tmp` name across threads; old file moved to `.bak` before new write lands; save errors swallowed while dirty flag clears anyway. Fix: per-instance lock, snapshot under lock, unique tmp, fsync, replace main then copy to `.bak`, clear dirty only on verified save.
 - [ ] **2. MCP server unauthenticated; mutating tools ungated** (`src/mcp_server.py:169-172,432`)

@@ -2,7 +2,7 @@
 
 ## 2026-12-11 — Settings-open report resolved (no code change)
 
-- User reported "settings is not opening". Diagnosis from logs: the crashes were on the pre-PR44 instance (10:58:51/52 `TypeError` in `_open_settings` from calling the `current_mode` property). PR #44 fixed it; the current instance then logged `Capability settings updated by user` at 11:07:51 — Settings opens and saves. Closed as TODO item 0 (see `TODO.md`).
+- User reported "settings is not opening". Root cause: pre-PR44 code called the `current_mode` property as a method in `_open_settings`, crashing Settings on open. PR #44 fixed it; the current instance then logged `Capability settings updated by user` at 11:07:51 — Settings opens and saves. Closed as TODO item 0 (see `TODO.md`).
 
 ## 2026-12-11 — Legacy Cleanup + Audit TODO (branch task-8-legacy-cleanup)
 
