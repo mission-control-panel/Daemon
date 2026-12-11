@@ -1227,7 +1227,7 @@ class PetWindow(QWidget):
         }
 
         dialog = SettingsDialog(
-            current_mode=self._mode_manager.current_mode().value,
+            current_mode=self._mode_manager.current_mode.value,
             pet_scale=self._pet_scale,
             pet_opacity=self._pet_opacity,
             pet_speed=self._pet_speed_multiplier,
@@ -1304,7 +1304,7 @@ class PetWindow(QWidget):
         # Apply silently: the registered on_mode_changed callback performs a
         # shutdown sequence, so Settings must not go through set_mode.
         new_mode = values.get("pet_mode")
-        if new_mode and self._mode_manager.current_mode().value != new_mode:
+        if new_mode and self._mode_manager.current_mode.value != new_mode:
             from src.ui.mode_manager import PetMode
             mode = PetMode(new_mode)
             self._mode_manager.set_mode_silent(mode)

@@ -223,6 +223,17 @@ class TestOllamaSessionFallbackLogic(unittest.TestCase):
         assert self._effective_provider("ollama", result) == "ollama"
 
 
+def test_open_settings_uses_current_mode(safe_pet_window):
+    """Regression: current_mode is a property; calling it crashed _open_settings."""
+    from src.ui.settings_dialog import SettingsDialog
+    safe_pet_window._open_settings()
+    dlg = safe_pet_window.findChild(SettingsDialog)
+    assert dlg is not None
+    assert dlg._mode_combo.currentData() == safe_pet_window._mode_manager.current_mode.value
+    dlg.close()
+    dlg.deleteLater()
+
+
 def test_mode_manager_set_mode_silent_skips_callbacks():
     """Settings applies mode silently: the registered callback performs a
     shutdown sequence and must not fire from a settings save."""
