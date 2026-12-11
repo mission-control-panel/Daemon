@@ -1,5 +1,23 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-11 — Observability scrape-refresh + quota diagnosis (branch task-13-metrics-refresh)
+
+- User: "nothing in observability is working / not connected to opencode, no LLM response".
+  Diagnosis (live evidence): daemon↔serve connection was fine (sessions created, prompts
+  accepted, 0 HTTP failures). Real cause: configured free model
+  `opencode/nemotron-3.5-lightning-free` hit Zen free quota —
+  `%TEMP%\opencode-serve.log` shows repeated
+  `AI.Error.QuotaExceeded: Free usage limit reached` per session, so each turn ends as a
+  completed assistant message with no text → worker logs "tool-only/empty reply".
+  Model switch/subscription is a user decision (not changed here).
+- /metrics was also mostly stale zeros: `update_uptime`/`update_apm`/
+  `update_thought_pool_size` had no production callers. Fix: `metrics_endpoint()`
+  self-sets uptime from `DaemonMetrics._started_at`; the /metrics route calls
+  `refresh_live_gauges(apm/fsm_state/thought_pool_total)` from the PetWindow activity
+  snapshot before exposition. Worker now debug-logs the assistant `error` field on
+  completed empty turns so the serve-side reason lands in the daemon log.
+- Suite: 926 passed, 2 skipped, ~30s.
+
 ## 2026-12-11 — get_activity_metrics MCP tool (branch task-12-activity-metrics-tool)
 
 - New read-only MCP tool `get_activity_metrics`: merges PetWindow snapshot

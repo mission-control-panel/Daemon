@@ -210,6 +210,17 @@ def _create_fastmcp_app(server_thread):
         import src.observability as _obs
         if not getattr(_obs, "_metrics", None):
             return Response("Metrics not initialized\n", status_code=503, media_type="text/plain")
+        provider = getattr(server_thread, "_activity_provider", None)
+        if callable(provider):
+            try:
+                snap = provider() or {}
+                _obs.refresh_live_gauges(
+                    apm=snap.get("apm"),
+                    fsm_state=snap.get("fsm_state"),
+                    thought_pool_total=snap.get("thought_pool_remaining"),
+                )
+            except Exception:
+                logger.debug("metrics gauge refresh failed", exc_info=True)
         try:
             body = _obs.get_metrics_output()
         except Exception:
