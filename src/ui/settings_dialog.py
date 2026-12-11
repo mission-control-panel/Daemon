@@ -2,11 +2,15 @@
 from __future__ import annotations
 import threading
 from PyQt6.QtWidgets import (
-    QApplication, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QSlider,
+    QApplication, QDialog, QFormLayout, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QSlider,
     QCheckBox, QComboBox, QDialogButtonBox,
     QGroupBox, QTabWidget, QWidget, QLineEdit,
     QPushButton,
 )
+
+ACCENT_COLOR = "#5B8DEF"
+DANGER_COLOR = "#ff4444"
+_HEADING_QSS = f"font-weight: bold; color: {ACCENT_COLOR};"
 from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot, QTimer
 import requests
 from src.constants import (
@@ -51,7 +55,8 @@ class SettingsDialog(QDialog):
                  parent=None):
         super().__init__(parent)
         self.setWindowTitle("Daemon Settings")
-        self.setFixedSize(500, 620)
+        self.setMinimumSize(500, 620)
+        self.resize(500, 620)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
 
         layout = QVBoxLayout(self)
@@ -64,10 +69,12 @@ class SettingsDialog(QDialog):
         tab_mode_layout = QVBoxLayout(tab_mode)
         
         mode_label = QLabel("Operating Mode")
-        mode_label.setStyleSheet("font-weight: bold; color: #5B8DEF;")
+        mode_label.setStyleSheet(_HEADING_QSS)
         tab_mode_layout.addWidget(mode_label)
-        
+
         self._mode_combo = QComboBox()
+        mode_label.setBuddy(self._mode_combo)
+        self._mode_combo.setToolTip("Desktop Pet wanders the screen; Coding Assistant enables IDE-aware help.")
         self._mode_combo.addItem("Desktop Pet (Default)", "desktop_pet")
         self._mode_combo.addItem("Active Coding Assistant", "coding_assistant")
         if current_mode == "coding_assistant":
@@ -83,23 +90,31 @@ class SettingsDialog(QDialog):
         tab1_layout = QVBoxLayout(tab1)
 
         label = QLabel("Pet Appearance")
-        label.setStyleSheet("font-weight: bold; color: #5B8DEF;")
+        label.setStyleSheet(_HEADING_QSS)
         tab1_layout.addWidget(label)
 
         self._size_slider = self._make_slider_row(
             tab1_layout, "Size", int(pet_scale * 100),
             int(SETTINGS_SCALE_MIN * 100), int(SETTINGS_SCALE_MAX * 100),
+            tooltip="Pet size, percent of default.",
         )
         self._opacity_slider = self._make_slider_row(
             tab1_layout, "Opacity", int(pet_opacity * 100),
             int(SETTINGS_OPACITY_MIN * 100), int(SETTINGS_OPACITY_MAX * 100),
+            tooltip="Window opacity, percent.",
         )
         self._speed_slider = self._make_slider_row(
             tab1_layout, "Speed", int(pet_speed * 100),
             int(SETTINGS_SPEED_MIN * 100), int(SETTINGS_SPEED_MAX * 100),
+            tooltip="Animation/physics speed multiplier, percent.",
         )
 
-        self._chattiness_slider = self._make_chattiness_row(tab1_layout, chattiness)
+        self._chattiness_slider = self._make_slider_row(
+            tab1_layout, "Chattiness", int(chattiness * 10),
+            int(CHATTINESS_MIN * 10), int(CHATTINESS_MAX * 10),
+            fmt=lambda v: f"{v / 10.0:.1f}", ticks=True,
+            tooltip="How often the pet speaks up on its own (0.0 quiet – 3.0 chatty).",
+        )
 
         tab1_layout.addStretch()
         self._tabs.addTab(tab1, "Appearance")
@@ -109,21 +124,25 @@ class SettingsDialog(QDialog):
         tab2_layout = QVBoxLayout(tab2)
 
         label2 = QLabel("Voice")
-        label2.setStyleSheet("font-weight: bold; color: #5B8DEF;")
+        label2.setStyleSheet(_HEADING_QSS)
         tab2_layout.addWidget(label2)
 
         self._voice_checkbox = QCheckBox("Enable voice responses")
         self._voice_checkbox.setChecked(tts_enabled)
+        self._voice_checkbox.setToolTip("Speak replies aloud via text-to-speech.")
         self._voice_checkbox.toggled.connect(self.value_changed.emit)
         tab2_layout.addWidget(self._voice_checkbox)
 
-        self._rate_slider = self._make_rate_row(tab2_layout, tts_rate)
+        self._rate_slider = self._make_slider_row(
+            tab2_layout, "Rate", tts_rate, 50, 400, fmt=str,
+            tooltip="Speech rate in words per minute.",
+        )
         self._volume_slider = self._make_slider_row(
             tab2_layout, "Volume", int(tts_volume * 100), 0, 100,
+            tooltip="Speech volume, percent.",
         )
 
-        voice_row = QHBoxLayout()
-        voice_row.addWidget(QLabel("Voice"))
+        voice_form = QFormLayout()
         self._voice_combo = QComboBox()
         # Edge voice is instant; SAPI voices load on a background thread —
         # pyttsx3.init() on the UI thread froze Settings for seconds.
@@ -133,7 +152,7 @@ class SettingsDialog(QDialog):
             self._voice_combo.addItem(tts_voice_id, tts_voice_id)
             self._voice_combo.setCurrentIndex(1)
         self._voice_combo.currentIndexChanged.connect(self.value_changed.emit)
-        voice_row.addWidget(self._voice_combo)
+        voice_form.addRow("Voice", self._voice_combo)
         self._voices_fetched.connect(self._apply_fetched_voices)
 
         def _load_voices() -> None:
@@ -144,14 +163,21 @@ class SettingsDialog(QDialog):
             self._safe_emit(self._voices_fetched, voices)
 
         threading.Thread(target=_load_voices, daemon=True).start()
-        tab2_layout.addLayout(voice_row)
+        tab2_layout.addLayout(voice_form)
 
         tab2_layout.addStretch()
         self._tabs.addTab(tab2, "Voice")
 
         # --- Tab 3: Capabilities and boundaries ---
         tab3 = QWidget()
-        tab3_layout = QVBoxLayout(tab3)
+        tab3_outer = QVBoxLayout(tab3)
+        tab3_outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        inner3 = QWidget()
+        scroll.setWidget(inner3)
+        tab3_outer.addWidget(scroll)
+        tab3_layout = QVBoxLayout(inner3)
         tab3_layout.addWidget(QLabel("Feature toggles and consent gates apply to MCP tool calls. Changes take effect on save."))
 
         feature_groups = (
@@ -196,7 +222,7 @@ class SettingsDialog(QDialog):
         tab3_layout.addWidget(tier2)
 
         tier3 = QGroupBox("Tier 3: OS Write Access (High Risk - EXPERIMENTAL)")
-        tier3.setStyleSheet("QGroupBox { color: #ff4444; font-weight: bold; }")
+        tier3.setStyleSheet(f"QGroupBox {{ color: {DANGER_COLOR}; font-weight: bold; }}")
         tier3_layout = QVBoxLayout(tier3)
         self._cb_clipboard_hijacking = QCheckBox("Allow clipboard hijacking")
         self._cb_clipboard_hijacking.setChecked(allow_clipboard_hijacking)
@@ -214,6 +240,13 @@ class SettingsDialog(QDialog):
         self._cb_window_management.setChecked(allow_window_management)
         self._cb_window_management.toggled.connect(self.value_changed.emit)
         tier3_layout.addWidget(self._cb_window_management)
+        for cb, tip in (
+            (self._cb_clipboard_hijacking, "Let MCP tools overwrite the clipboard."),
+            (self._cb_mouse_interference, "Let MCP tools move/click the mouse."),
+            (self._cb_keyboard_injection, "Let MCP tools type keystrokes."),
+            (self._cb_window_management, "Let MCP tools move/resize/focus windows."),
+        ):
+            cb.setToolTip(tip)
         tab3_layout.addWidget(tier3)
 
         tab3_layout.addStretch()
@@ -226,16 +259,16 @@ class SettingsDialog(QDialog):
         llm_group = QGroupBox("LLM Configuration")
         llm_layout = QVBoxLayout(llm_group)
 
-        provider_row = QHBoxLayout()
-        provider_row.addWidget(QLabel("Provider:"))
         self._provider_combo = QComboBox()
         self._provider_combo.addItem("opencode serve", "opencode")
         self._provider_combo.addItem("Ollama (Local)", "ollama")
+        self._provider_combo.setToolTip("LLM backend. Switching restarts the provider on save.")
         provider_idx = 0 if llm_provider == "opencode" else 1
         self._provider_combo.setCurrentIndex(provider_idx)
         self._provider_combo.currentIndexChanged.connect(self._on_provider_changed)
-        provider_row.addWidget(self._provider_combo)
-        llm_layout.addLayout(provider_row)
+        provider_form = QFormLayout()
+        provider_form.addRow("Provider:", self._provider_combo)
+        llm_layout.addLayout(provider_form)
 
         # Opencode fields
         self._opencode_widget = QWidget()
@@ -245,12 +278,16 @@ class SettingsDialog(QDialog):
         self._llm_api_key = QLineEdit(llm_api_key)
         self._llm_api_key.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
         self._llm_server_url = QLineEdit(llm_server_url)
-        oc_layout.addWidget(QLabel("Model ID:"))
-        oc_layout.addWidget(self._llm_model_id)
-        oc_layout.addWidget(QLabel("API Key (stored securely in Windows Credential Manager):"))
-        oc_layout.addWidget(self._llm_api_key)
-        oc_layout.addWidget(QLabel("Server URL:"))
-        oc_layout.addWidget(self._llm_server_url)
+        for text, field in (
+            ("Model ID:", self._llm_model_id),
+            ("API Key (stored securely in Windows Credential Manager):", self._llm_api_key),
+            ("Server URL:", self._llm_server_url),
+        ):
+            lbl = QLabel(text)
+            lbl.setBuddy(field)
+            oc_layout.addWidget(lbl)
+            oc_layout.addWidget(field)
+        self._llm_api_key.setToolTip("Clearing this field deletes the stored credential on save.")
         llm_layout.addWidget(self._opencode_widget)
         llm_layout.addStretch(1)
 
@@ -262,7 +299,8 @@ class SettingsDialog(QDialog):
         self._ollama_url_edit.textChanged.connect(self.value_changed.emit)
 
         model_row = QHBoxLayout()
-        model_row.addWidget(QLabel("Model:"))
+        model_lbl = QLabel("Model:")
+        model_row.addWidget(model_lbl)
         self._ollama_model_combo = QComboBox()
         self._ollama_model_combo.setEditable(True)
         self._ollama_model_combo.currentTextChanged.connect(self.value_changed.emit)
@@ -276,10 +314,13 @@ class SettingsDialog(QDialog):
             lambda _=None: self._validate_debounce.start()
         )
         model_row.addWidget(self._ollama_model_combo)
+        model_lbl.setBuddy(self._ollama_model_combo)
         self._ollama_refresh_btn = QPushButton("Refresh")
         self._ollama_refresh_btn.clicked.connect(self._refresh_ollama_models)
         model_row.addWidget(self._ollama_refresh_btn)
-        ol_layout.addWidget(QLabel("Ollama URL:"))
+        ollama_url_lbl = QLabel("Ollama URL:")
+        ollama_url_lbl.setBuddy(self._ollama_url_edit)
+        ol_layout.addWidget(ollama_url_lbl)
         ol_layout.addWidget(self._ollama_url_edit)
         ol_layout.addLayout(model_row)
         self._ollama_status_label = QLabel(ollama_status or "Status: not validated")
@@ -304,10 +345,17 @@ class SettingsDialog(QDialog):
 
         # --- Buttons ---
         buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+            QDialogButtonBox.StandardButton.Apply
+            | QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+        # Apply stages the live-preview values without closing (OK persists all).
+        _apply_btn = buttons.button(QDialogButtonBox.StandardButton.Apply)
+        buttons.clicked.connect(
+            lambda btn: self.value_changed.emit() if btn is _apply_btn else None
+        )
         layout.addWidget(buttons)
 
     def _on_provider_changed(self, index: int) -> None:
@@ -328,6 +376,8 @@ class SettingsDialog(QDialog):
 
     def _refresh_ollama_models(self) -> None:
         """Probe Ollama for available models on a background thread."""
+        if self._provider_combo.currentData() != "ollama":
+            return  # don't probe a server the user isn't using
         url = self._ollama_url_edit.text().strip().rstrip("/")
 
         def _work() -> None:
@@ -430,73 +480,30 @@ class SettingsDialog(QDialog):
                     pass
         return voices
 
-    def _make_rate_row(self, layout, rate):
-        row = QHBoxLayout()
-        label = QLabel("Rate")
-        label.setFixedWidth(50)
-        row.addWidget(label)
-
-        slider = QSlider(Qt.Orientation.Horizontal)
-        slider.setRange(50, 400)
-        slider.setValue(rate)
-        slider.valueChanged.connect(self.value_changed.emit)
-        row.addWidget(slider)
-
-        value_label = QLabel(f"{rate}")
-        value_label.setFixedWidth(40)
-        row.addWidget(value_label)
-
-        def update_label(v, lbl=value_label):
-            lbl.setText(f"{v}")
-        slider.valueChanged.connect(update_label)
-
-        layout.addLayout(row)
-        return slider
-
-    def _make_slider_row(self, layout, label_text, value, min_val, max_val):
+    def _make_slider_row(self, layout, label_text, value, min_val, max_val,
+                         fmt=None, ticks=False, tooltip=""):
+        fmt = fmt or (lambda v: f"{v}%")
         row = QHBoxLayout()
         label = QLabel(label_text)
-        label.setFixedWidth(50)
+        label.setFixedWidth(80)  # "Chattiness" clipped at the old 50px
         row.addWidget(label)
 
         slider = QSlider(Qt.Orientation.Horizontal)
         slider.setRange(min_val, max_val)
         slider.setValue(value)
+        if tooltip:
+            slider.setToolTip(tooltip)
+        if ticks:
+            slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+            slider.setTickInterval(5)
+        label.setBuddy(slider)
         slider.valueChanged.connect(self.value_changed.emit)
         row.addWidget(slider)
 
-        value_label = QLabel(f"{value}%")
+        value_label = QLabel(fmt(value))
         value_label.setFixedWidth(40)
         row.addWidget(value_label)
-
-        def update_label(v, lbl=value_label):
-            lbl.setText(f"{v}%")
-        slider.valueChanged.connect(update_label)
-
-        layout.addLayout(row)
-        return slider
-
-    def _make_chattiness_row(self, layout, chattiness: float):
-        row = QHBoxLayout()
-        label = QLabel("Chattiness")
-        label.setFixedWidth(50)
-        row.addWidget(label)
-
-        slider = QSlider(Qt.Orientation.Horizontal)
-        slider.setRange(int(CHATTINESS_MIN * 10), int(CHATTINESS_MAX * 10))
-        slider.setValue(int(chattiness * 10))
-        slider.setTickPosition(QSlider.TickPosition.TicksBelow)
-        slider.setTickInterval(5)
-        slider.valueChanged.connect(self.value_changed.emit)
-        row.addWidget(slider)
-
-        value_label = QLabel(f"{chattiness:.1f}")
-        value_label.setFixedWidth(40)
-        row.addWidget(value_label)
-
-        def update_label(v, lbl=value_label):
-            lbl.setText(f"{v / 10.0:.1f}")
-        slider.valueChanged.connect(update_label)
+        slider.valueChanged.connect(lambda v, lbl=value_label: lbl.setText(fmt(v)))
 
         layout.addLayout(row)
         return slider

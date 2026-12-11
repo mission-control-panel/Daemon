@@ -101,6 +101,10 @@ class AutonomousResponseManager(QObject):
             self.thought_pool.add_items(items)
             self._mark_dirty()
 
+    def clear(self) -> None:
+        self.thought_pool.clear()
+        self._mark_dirty()
+
     def remaining(self) -> int:
         return self.thought_pool.remaining()
 
