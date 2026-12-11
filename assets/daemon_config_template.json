@@ -38,7 +38,8 @@
     "allow_clipboard_hijacking": false,
     "allow_mouse_interference": false,
     "allow_window_management": false,
-    "allow_keyboard_injection": false
+    "allow_keyboard_injection": false,
+    "allow_log_level_change": false
   },
   "features": {
     "pet_interaction": true,

@@ -99,7 +99,7 @@ def test_trigger_chat_draw_type_code_assist_in_ide():
     with patch("src.autonomy.behavior_controller.get_active_window_title",
                return_value="main.py - Visual Studio Code"), \
          patch("src.autonomy.behavior_controller.is_ide_window", return_value=True), \
-         patch("src.active_window.normalize_window_title", return_value="vscode"):
+         patch("src.system.active_window.normalize_window_title", return_value="vscode"):
         bc._trigger_chat()
 
     assert event_bus.emit_autonomous_trigger.called

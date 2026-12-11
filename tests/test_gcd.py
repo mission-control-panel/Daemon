@@ -2,7 +2,7 @@
 import time
 import pytest
 from unittest.mock import MagicMock, patch
-from src.pet_window import PetWindow
+from src.ui.pet_window import PetWindow
 from src.pet_fsm import PetState
 
 

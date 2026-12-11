@@ -82,9 +82,16 @@ def _evict_stale_file_cache() -> None:
             _FILE_CACHE.pop(k, None)
             _CACHE_TIMESTAMPS.pop(k, None)
 def _validate_mcp_path(relative_path: str, root: str = PROJECT_ROOT) -> str:
+    from pathlib import Path
     abs_root = os.path.normpath(os.path.abspath(root))
     normed = os.path.normpath(os.path.join(abs_root, relative_path))
-    if not normed.startswith(abs_root):
+    resolved_root = os.path.normcase(str(Path(abs_root).resolve()))
+    resolved = os.path.normcase(str(Path(normed).resolve()))
+    try:
+        within = os.path.commonpath([resolved, resolved_root]) == resolved_root
+    except ValueError:
+        within = False
+    if not within:
         raise ValueError(f"Path traversal blocked: {relative_path}")
     return normed
 def _validate_read_extension(file_path: str) -> bool:
@@ -120,6 +127,8 @@ CONSENT_TOOL_MAP = {
     "uia_interact_element": "allow_window_management",
     "vision_capture_screen": "allow_window_management",
     "vision_click_coordinate": "allow_mouse_interference",
+    "set_reminder": "allow_audio_disruptions",
+    "set_log_level": "allow_log_level_change",
 }
 FEATURE_TOOL_MAP = {
     "change_visual_state": "pet_interaction",
@@ -432,20 +441,38 @@ def _create_fastmcp_app(server_thread):
 
     return app
 def _is_tool_allowed(server_thread, tool_name: str) -> tuple[bool, str]:
-    """Check consent for *tool_name*. Returns (allowed, error_message)."""
-    if server_thread is None:
+    """Check consent for *tool_name*. Returns (allowed, error_message).
+
+    Fail closed: gated tools (in CONSENT_TOOL_MAP or FEATURE_TOOL_MAP) are
+    denied when server_thread/_config is unavailable. Ungated tools (in
+    neither map) remain allowed regardless.
+    """
+    consent_key = CONSENT_TOOL_MAP.get(tool_name)
+    feature_key = FEATURE_TOOL_MAP.get(tool_name)
+    if consent_key is None and feature_key is None:
         return True, ""
+
+    if server_thread is None:
+        msg = f"ERROR: Tool '{tool_name}' blocked: server configuration unavailable (fail closed)."
+        logger.warning("MCP Blocked: '%s' denied, server_thread unavailable", tool_name)
+        return False, msg
     config = getattr(server_thread, "_config", None)
     if config is None:
-        return True, ""
-
-    feature_key = FEATURE_TOOL_MAP.get(tool_name)
-    if feature_key is not None and not getattr(server_thread, "_features", {}).get(feature_key, True):
-        msg = f"ERROR: User has disabled feature 'features.{feature_key}'. Tool '{tool_name}' blocked."
-        logger.info("MCP feature disabled: %s (%s)", tool_name, feature_key)
+        msg = f"ERROR: Tool '{tool_name}' blocked: server configuration unavailable (fail closed)."
+        logger.warning("MCP Blocked: '%s' denied, config unavailable", tool_name)
         return False, msg
 
-    consent_key = CONSENT_TOOL_MAP.get(tool_name)
+    if feature_key is not None:
+        features = getattr(server_thread, "_features", None) or {}
+        try:
+            feature_enabled = features.get(feature_key, True)
+        except AttributeError:
+            feature_enabled = True
+        if not feature_enabled:
+            msg = f"ERROR: User has disabled feature 'features.{feature_key}'. Tool '{tool_name}' blocked."
+            logger.info("MCP feature disabled: %s (%s)", tool_name, feature_key)
+            return False, msg
+
     if consent_key is None:
         return True, ""
 
@@ -582,6 +609,10 @@ def _handle_browser_navigation(server_thread, url: str) -> dict:
     return _browser_navigation(url)
 def _handle_set_log_level(server_thread, level: str) -> dict:
     """Handle set_log_level tool call."""
+    allowed, err = _is_tool_allowed(server_thread, "set_log_level")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+
     import logging as _logging
     if not isinstance(level, str):
         return {"content": [{"type": "text", "text": "Invalid level: expected a string"}]}
@@ -651,6 +682,10 @@ def _handle_get_recent_git_diff(server_thread) -> dict:
         return {"content": [{"type": "text", "text": f"Error: {str(e)}"}]}
 def _handle_set_reminder(server_thread, message: str, time_minutes: int) -> dict:
     """Handle set_reminder tool call."""
+    allowed, err = _is_tool_allowed(server_thread, "set_reminder")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+
     import concurrent.futures
     future = concurrent.futures.Future()
     data = {"message": message, "time_minutes": time_minutes, "future": future}
@@ -709,11 +744,18 @@ def _handle_query_memory(server_thread, type: str, keyword: str, limit: int) -> 
             filtered = all_items
         entries = filtered[:limit]
     elif store_type == "history":
-        all_items = backend.get_entries()
+        mapped = []
+        for item in backend.get_all():
+            entry = dict(item)
+            entry["content"] = (
+                f"User: {item.get('user_input') or ''} "
+                f"Daemon: {item.get('daemon_response') or ''}"
+            )
+            mapped.append(entry)
         if keyword:
-            filtered = [item for item in all_items if keyword in item.get("content", "").lower()]
+            filtered = [item for item in mapped if keyword in item["content"].lower()]
         else:
-            filtered = all_items
+            filtered = mapped
         entries = filtered[:limit]
 
     return {"content": [{"type": "text", "text": json.dumps(entries, indent=2)}]}
@@ -724,7 +766,7 @@ def _handle_get_screen_context(server_thread) -> dict:
         return {"content": [{"type": "text", "text": err}]}
 
     # Import here to avoid circular imports
-    from src.screen_reader import ScreenReader
+    from src.system.screen_reader import ScreenReader
 
     reader = ScreenReader()
     text = reader.get_foreground_text()
@@ -738,7 +780,7 @@ def _handle_get_browser_context(server_thread) -> dict:
         return {"content": [{"type": "text", "text": err}]}
 
     # Import here to avoid circular imports
-    from src.screen_reader import get_browser_url_via_uia
+    from src.system.screen_reader import get_browser_url_via_uia
 
     url = get_browser_url_via_uia()
     if url:
@@ -955,6 +997,28 @@ def _read_clipboard() -> dict:
             kernel32.GlobalUnlock(handle)
     finally:
         user32.CloseClipboard()
+def _prune_blackmail_captures(capture_dir: str, keep: int = 20) -> None:
+    """Delete oldest PNG captures beyond `keep` (newest by mtime, then name)."""
+    try:
+        entries = []
+        for name in os.listdir(capture_dir):
+            path = os.path.join(capture_dir, name)
+            if not name.lower().endswith(".png") or not os.path.isfile(path):
+                continue
+            try:
+                entries.append((os.path.getmtime(path), name, path))
+            except OSError:
+                logger.debug("Skipping blackmail capture with unreadable mtime: %s", path, exc_info=True)
+        entries.sort(key=lambda e: (e[0], e[1]), reverse=True)
+        for _, _, path in entries[max(0, keep):]:
+            try:
+                os.remove(path)
+            except OSError:
+                logger.debug("Failed to prune blackmail capture: %s", path, exc_info=True)
+    except OSError:
+        logger.debug("Blackmail capture prune failed: %s", capture_dir, exc_info=True)
+
+
 def _capture_blackmail_evidence() -> dict:
     """Capture a full-screen screenshot, save to data/blackmail/, return message."""
     from PIL import ImageGrab
@@ -967,6 +1031,10 @@ def _capture_blackmail_evidence() -> dict:
     path = get_safe_data_path(os.path.join("blackmail", filename))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     screenshot.save(path)
+    try:
+        _prune_blackmail_captures(os.path.dirname(path))
+    except Exception:
+        logger.debug("Blackmail capture prune failed", exc_info=True)
     return {"content": [{"type": "text", "text": f"Evidence saved to {path}"}]}
 _MAX_KEYSTROKE_LEN = 50
 _BLOCKED_KEYS = {"win", "cmd", "super", "win_l", "win_r", "cmd_l", "cmd_r", "super_l", "super_r"}
@@ -1049,11 +1117,17 @@ def _read_file(file_path: str, start_line: int, end_line: int) -> dict:
 
     _evict_stale_file_cache()
 
-    # Check cache
-    import time
-    cache_key = f"{file_path}:{start_line or 1}:{end_line or 'end'}"
+    # Check cache: key includes resolved path + stat, so edits within the TTL
+    # are not served stale and alternate spellings share one entry.
+    try:
+        _st = os.stat(abs_path)
+        cache_key = (os.path.normcase(os.path.realpath(abs_path)),
+                     start_line or 1, end_line or "end",
+                     _st.st_mtime_ns, _st.st_size)
+    except OSError:
+        cache_key = None  # stat failure: bypass cache (read fresh, don't store)
     now = time.time()
-    if cache_key in _FILE_CACHE and (now - _CACHE_TIMESTAMPS.get(cache_key, 0)) < _FILE_CACHE_TTL:
+    if cache_key is not None and cache_key in _FILE_CACHE and (now - _CACHE_TIMESTAMPS.get(cache_key, 0)) < _FILE_CACHE_TTL:
         logger.debug("MCP read_file cache hit: %s", file_path)
         return _FILE_CACHE[cache_key]
 
@@ -1072,9 +1146,10 @@ def _read_file(file_path: str, start_line: int, end_line: int) -> dict:
         content += "\n... (truncated at 500 lines max, use start_line/end_line to paginate)"
     result = {"content": [{"type": "text", "text": header + content}]}
 
-    # Cache the result
-    _FILE_CACHE[cache_key] = result
-    _CACHE_TIMESTAMPS[cache_key] = now
+    # Cache the result (unless stat failed above — then bypassed entirely)
+    if cache_key is not None:
+        _FILE_CACHE[cache_key] = result
+        _CACHE_TIMESTAMPS[cache_key] = now
 
     return result
 def _search_codebase(server_thread, search_term: str) -> dict:
@@ -1085,7 +1160,10 @@ def _search_codebase(server_thread, search_term: str) -> dict:
 
     results = []
     search_dirs = [os.path.join(PROJECT_ROOT, "src"), os.path.join(PROJECT_ROOT, "tests")]
-    pattern = re.compile(search_term)
+    try:
+        pattern = re.compile(search_term)
+    except re.error as e:
+        return {"content": [{"type": "text", "text": f"ERROR: invalid regex: {e}"}]}
     for search_dir in search_dirs:
         if not os.path.exists(search_dir):
             continue

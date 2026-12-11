@@ -172,6 +172,50 @@ class TestDiaryStoreMigration:
         assert result["entries"][0]["content"] == "legacy bak"
 
 
+def test_threaded_add_diary_entry_loses_nothing(tmp_path):
+    import hashlib
+    import threading
+    from src.diary_store import DiaryStore
+    store = DiaryStore(str(tmp_path / "diary.json"))
+    barrier = threading.Barrier(4)
+    errors = []
+
+    def work(t):
+        try:
+            barrier.wait(timeout=10)
+            for i in range(25):
+                # Hash contents: maximally dissimilar, so dedup never fires.
+                content = hashlib.sha256(f"thread{t}-entry{i}".encode()).hexdigest()
+                assert store.add_diary_entry(content)
+        except Exception as e:  # pragma: no cover - failure path
+            errors.append(e)
+
+    threads = [threading.Thread(target=work, args=(t,)) for t in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors
+    assert store.count() == 100
+
+
+def test_save_persists_current_entries_and_preserves_synced(tmp_path):
+    """DiaryStore.save() is the coalescer's atomic flush (TODO 8 I-1):
+    persist the current in-memory entries + synced in one locked save."""
+    import hashlib
+    from src.diary_store import DiaryStore
+    path = str(tmp_path / "diary.json")
+    store = DiaryStore(path)
+    store.write([{"content": "a"}, {"content": "b"}], 5)
+    added = hashlib.sha256(b"save-flush-entry").hexdigest()
+    assert store.add_diary_entry(added)
+    assert store.save() is True
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert [e["content"] for e in raw["diary"]] == ["a", "b", added]
+    assert raw["diary_synced"] == 5
+
+
 def test_diary_store_storage_backend_interface(tmp_path):
     from src.diary_store import DiaryStore
     from src.storage_backend import StorageBackend

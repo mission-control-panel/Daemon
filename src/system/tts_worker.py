@@ -168,6 +168,10 @@ class TTSWorker(QThread):
         except Exception as e:
             logger.warning("pyttsx3 fallback failed: %s", e)
             self._pyttsx3_engine = None
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
             return None
 
     def _apply_pitch_filter(
@@ -235,6 +239,7 @@ class TTSWorker(QThread):
         """Fallback pitch shift using only stdlib wave module."""
         if not audio_path.lower().endswith(".wav"):
             return None
+        tmp = None
         try:
             fd, tmp = tempfile.mkstemp(suffix=".wav", prefix="daemon_tts_")
             os.close(fd)
@@ -255,11 +260,16 @@ class TTSWorker(QThread):
             with wave.open(tmp, "rb") as w:
                 raw = w.readframes(w.getnframes())
 
-            os.remove(tmp)
             return raw, orig_rate, nch, sw
         except Exception as e:
             logger.warning("wave pitch shift failed: %s", e)
             return None
+        finally:
+            if tmp is not None:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
 
     def _play_via_winsound(self, audio_path: str, _framerate: int) -> bool:
         """Play a WAV file via winsound (blocks worker thread, safe to delete after)."""
@@ -302,6 +312,11 @@ class TTSWorker(QThread):
             return
 
         if self._cancel.is_set():
+            if isinstance(audio_source, str):
+                try:
+                    os.remove(audio_source)
+                except OSError:
+                    pass
             return
 
         result = self._apply_pitch_filter(audio_source)

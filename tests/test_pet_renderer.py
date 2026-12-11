@@ -1,7 +1,7 @@
 import pytest
 import math
 from PyQt6.QtGui import QFont, QFontMetrics
-from src.pet_renderer import PetRenderer
+from src.ui.pet_renderer import PetRenderer
 
 
 def test_wrap_text_basic(qapp):
@@ -60,7 +60,7 @@ def test_mouth_shape_default_is_smile(qapp):
     from PyQt6.QtGui import QPainter, QPixmap
     from src.pet_fsm import PetState
     from src.animator import Emotion, EmotionAnimator
-    from src.pet_renderer import RenderContext
+    from src.ui.pet_renderer import RenderContext
 
     pixmap = QPixmap(100, 100)
     painter = QPainter(pixmap)
@@ -83,7 +83,7 @@ def test_mouth_shape_frown_for_devastated(qapp):
     from PyQt6.QtGui import QPainter, QPixmap
     from src.pet_fsm import PetState
     from src.animator import EmotionAnimator
-    from src.pet_renderer import RenderContext
+    from src.ui.pet_renderer import RenderContext
 
     pixmap = QPixmap(100, 100)
     painter = QPainter(pixmap)
@@ -105,7 +105,7 @@ def test_mouth_shape_sleep(qapp):
     from PyQt6.QtGui import QPainter, QPixmap
     from src.pet_fsm import PetState
     from src.animator import Emotion, EmotionAnimator
-    from src.pet_renderer import RenderContext
+    from src.ui.pet_renderer import RenderContext
 
     pixmap = QPixmap(100, 100)
     painter = QPainter(pixmap)
@@ -128,7 +128,7 @@ def test_mouth_shape_all_emotions_paint(qapp):
     from PyQt6.QtGui import QPainter, QPixmap
     from src.pet_fsm import PetState
     from src.animator import Emotion, EMOTION_PROFILES, EmotionAnimator
-    from src.pet_renderer import RenderContext
+    from src.ui.pet_renderer import RenderContext
 
     valid_shapes = {"smile", "frown", "flat", "grin", "snarl", "sneer", "tremble", "open", "pursed", "sleep"}
     pixmap = QPixmap(100, 100)
@@ -152,7 +152,7 @@ def test_mouth_shape_all_emotions_paint(qapp):
 
 def test_action_stack_opacity(qapp):
     from unittest.mock import MagicMock
-    from src.pet_renderer import PetRenderer, RenderContext
+    from src.ui.pet_renderer import PetRenderer, RenderContext
     from src.pet_fsm import PetState
     from src.action_layer import ActiveAction
 
@@ -177,7 +177,7 @@ def test_action_stack_opacity(qapp):
 
 def test_action_stack_grow_shrink(qapp):
     from unittest.mock import MagicMock
-    from src.pet_renderer import PetRenderer, RenderContext
+    from src.ui.pet_renderer import PetRenderer, RenderContext
     from src.pet_fsm import PetState
     from src.action_layer import ActiveAction
 
@@ -202,7 +202,7 @@ def test_action_stack_grow_shrink(qapp):
 
 def test_action_stack_spin(qapp):
     from unittest.mock import MagicMock
-    from src.pet_renderer import PetRenderer, RenderContext
+    from src.ui.pet_renderer import PetRenderer, RenderContext
     from src.pet_fsm import PetState
     from src.action_layer import ActiveAction
 
@@ -227,7 +227,7 @@ def test_action_stack_spin(qapp):
 
 def test_action_stack_rainbow(qapp):
     from unittest.mock import MagicMock
-    from src.pet_renderer import PetRenderer, RenderContext
+    from src.ui.pet_renderer import PetRenderer, RenderContext
     from src.pet_fsm import PetState
     from src.action_layer import ActiveAction
     from PyQt6.QtGui import QColor
@@ -262,7 +262,7 @@ def test_action_stack_rainbow(qapp):
 
 def test_action_stack_look_away(qapp):
     from unittest.mock import MagicMock
-    from src.pet_renderer import PetRenderer, RenderContext
+    from src.ui.pet_renderer import PetRenderer, RenderContext
     from src.pet_fsm import PetState
     from src.action_layer import ActiveAction
     from src.constants import PET_WIDTH, PET_HEIGHT
@@ -301,7 +301,7 @@ def test_action_stack_look_away(qapp):
 
 
 def test_bubble_rendering_with_floats(qapp):
-    from src.pet_renderer import PetRenderer, RenderContext
+    from src.ui.pet_renderer import PetRenderer, RenderContext
     from src.pet_fsm import PetState
     from PyQt6.QtGui import QPainter, QImage
     from PyQt6.QtCore import QRect
@@ -335,7 +335,7 @@ def test_perimeter_speedlines_with_float_pet_coords():
     """drawLine must not crash when pet coords are floats."""
     from PyQt6.QtGui import QImage, QPainter
     from PyQt6.QtCore import QRect
-    from src.pet_renderer import PetRenderer, RenderContext
+    from src.ui.pet_renderer import PetRenderer, RenderContext
     from src.pet_fsm import PetState
 
     img = QImage(400, 400, QImage.Format.Format_ARGB32)

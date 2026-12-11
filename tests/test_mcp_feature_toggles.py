@@ -20,3 +20,31 @@ def test_missing_feature_defaults_enabled():
     server._features = {}
 
     assert _is_tool_allowed(server, "lsp_get_diagnostics") == (True, "")
+
+
+def test_gated_tool_denied_when_config_none():
+    server = Mock()
+    server._config = None
+    server._features = {}
+
+    allowed, message = _is_tool_allowed(server, "lsp_get_diagnostics")
+    assert allowed is False
+    assert "blocked" in message
+
+
+def test_gated_tool_denied_when_server_none():
+    allowed, message = _is_tool_allowed(None, "set_log_level")
+    assert allowed is False
+    assert "blocked" in message
+
+
+def test_ungated_tool_allowed_when_server_and_config_none():
+    assert _is_tool_allowed(None, "get_screen_time") == (True, "")
+
+
+def test_none_features_does_not_crash():
+    server = Mock()
+    server._config = {}
+    server._features = None
+
+    assert _is_tool_allowed(server, "lsp_get_diagnostics") == (True, "")

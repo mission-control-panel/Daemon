@@ -6,6 +6,7 @@ they are different processes. To make the API path "just work", the daemon
 auto-spawns the server on startup if the port is not already bound.
 """
 import base64
+import csv
 import os
 import secrets
 import shutil
@@ -108,9 +109,33 @@ def _is_port_bound(host: str, port: int, timeout: float) -> bool:
         return False
 
 
-def _kill_process_on_port(host: str, port: int) -> bool:
-    """Kill any process listening on host:port using netstat + taskkill.
+def _pid_image_name(pid: str) -> Optional[str]:
+    """Image name for pid via tasklist CSV, or None on any failure. Never raises."""
+    try:
+        result = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            capture_output=True, text=True, timeout=5,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+    except Exception as e:
+        logger.debug("[serve] tasklist for PID %s failed: %s", pid, e)
+        return None
+    stdout = (result.stdout or "").strip()
+    if not stdout:
+        return None
+    try:
+        row = next(csv.reader([stdout.splitlines()[0]]))
+    except Exception:
+        return None
+    return row[0].strip() if row else None
 
+
+def _kill_process_on_port(host: str, port: int) -> bool:
+    """Kill the opencode process listening on host:port (netstat + tasklist + taskkill).
+
+    Only a PID whose image name positively contains "opencode" (case-insensitive)
+    is killed; any doubt (foreign image, tasklist failure/parse failure) warns and
+    leaves the process alone — caller reuses the still-bound server.
     Returns True if at least one process was killed, False otherwise.
     Never raises.
     """
@@ -126,6 +151,14 @@ def _kill_process_on_port(host: str, port: int) -> bool:
             if listen_str in line and "LISTENING" in line:
                 parts = line.split()
                 pid = parts[-1]
+                image = _pid_image_name(pid)
+                if not image or "opencode" not in image.lower():
+                    logger.warning(
+                        "[serve] port %d owner PID %s (%s) not positively identified "
+                        "as opencode; not killing it, reusing existing server",
+                        port, pid, image or "unknown image",
+                    )
+                    continue
                 subprocess.run(
                     ["taskkill", "/F", "/PID", pid],
                     capture_output=True, timeout=5,
@@ -195,10 +228,13 @@ def ensure_opencode_serve_running(
         bin_path = which("opencode")
         if bin_path:
             logger.debug("[serve] port %d already bound; killing to respawn fresh", port)
-            _kill_process_on_port(host, port)
-            time.sleep(0.5)
+            # _kill_process_on_port only kills a positively identified opencode
+            # owner; on False (foreign/unidentified) the port stays bound and
+            # the check below takes the reuse path.
+            if _kill_process_on_port(host, port):
+                time.sleep(0.5)
             if _is_port_bound(host, port, _DEFAULT_BIND_CHECK_TIMEOUT_SEC):
-                logger.debug("[serve] port %d still bound after kill; reusing existing", port)
+                logger.debug("[serve] port %d still bound; reusing existing", port)
                 _warn_if_unpinned(port)
                 return True
         else:

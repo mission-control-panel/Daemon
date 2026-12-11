@@ -3,6 +3,7 @@
 Note: test entries use diverse content strings to avoid SequenceMatcher
 dedup (DIARY_DEDUP_SIMILARITY=0.85) that blocks very similar entries.
 """
+import threading
 import time
 import pytest
 from src.diary_store import DiaryStore, calculate_content_hash
@@ -27,7 +28,8 @@ def _make_store(entries: list[dict]) -> DiaryStore:
     """Create a DiaryStore with pre-populated entries (no file I/O)."""
     store = DiaryStore.__new__(DiaryStore)
     store._brain = type("FakeBrain", (), {"diary": list(entries), "diary_synced": 0,
-                                          "_path": "/dev/null", "save": lambda self: None})()
+                                          "_path": "/dev/null", "save": lambda self: None,
+                                          "lock": threading.RLock()})()
     store._max_entries = 200
     store._has_written = False
     return store

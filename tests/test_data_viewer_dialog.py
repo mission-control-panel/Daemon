@@ -1,5 +1,5 @@
 import pytest
-from src.data_viewer_dialog import DataViewerDialog
+from src.ui.data_viewer_dialog import DataViewerDialog
 
 def test_data_viewer_dialog_initialization(qapp):
     dialog = DataViewerDialog(title="Test Viewer", content="Sample content\nLine 2")

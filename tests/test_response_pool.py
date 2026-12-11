@@ -6,7 +6,7 @@ from src.constants import THOUGHT_POOL_SIZE, THOUGHT_POOL_THRESHOLD, THOUGHT_POO
 
 @pytest.fixture
 def pool():
-    from src.response_pool import ThoughtPool
+    from src.autonomy.response_pool import ThoughtPool
     p = ThoughtPool(max_size=THOUGHT_POOL_SIZE, threshold=THOUGHT_POOL_THRESHOLD, refill_count=THOUGHT_POOL_REFILL_COUNT)
     return p
 

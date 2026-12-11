@@ -1,5 +1,4 @@
 import json
-import time
 import pytest
 from pathlib import Path
 
@@ -233,52 +232,66 @@ class TestHistoryEdgeCases:
         assert hist2.get_recent(1)[0]["user_input"] == "rescue"
 
 
-def test_history_storage_backend_interface(tmp_path):
+def test_history_real_api(tmp_path):
     from src.history import History
     from src.storage_backend import StorageBackend
-    
+
     path = str(tmp_path / "history.json")
     hist = History(path=path)
-    
-    assert isinstance(hist, StorageBackend)
-    
+
+    assert not isinstance(hist, StorageBackend)
+
     # test count
     assert hist.count() == 0
-    
-    # test set/get (with string/role input)
-    assert hist.set("ignored_key", "hello user") is True
-    assert hist.count() == 1
-    assert hist.get("0")["content"] == "hello user"
-    assert hist.get("0")["role"] == "user"
 
-    # test set with dict
-    turn = {
-        "timestamp": time.time(),
-        "role": "daemon",
-        "content": "hi there",
-        "user_input": "",
-        "daemon_response": "hi there",
-        "action": "celebrate",
-    }
-    assert hist.set("ignored_key", turn) is True
+    # user turn, then daemon turn, via the real API
+    hist.add_entry("hello user", "", "idle")
+    hist.add_entry("", "hi there", "celebrate")
     assert hist.count() == 2
-    assert hist.get("1")["content"] == "hi there"
-    assert hist.get("1")["role"] == "daemon"
-    
-    # test query
-    results = hist.query()
-    assert len(results) == 2
-    assert results[0]["id"] == "0"
-    assert "hello user" in results[0]["content"]
-    assert results[1]["id"] == "1"
-    assert "hi there" in results[1]["content"]
-    
-    # test query with filter
-    results_filter = hist.query(filter_fn=lambda x: "user" in x["content"])
-    assert len(results_filter) == 1
-    
-    # test all_entries
-    assert len(hist.all_entries()) == 2
+
+    # ordering + fields via get_all / get_recent
+    entries = hist.get_all()
+    assert len(entries) == 2
+    assert entries[0]["user_input"] == "hello user"
+    assert entries[0]["daemon_response"] == ""
+    assert entries[1]["user_input"] == ""
+    assert entries[1]["daemon_response"] == "hi there"
+    assert entries[1]["action"] == "celebrate"
+    assert hist.get_recent(1)[0]["daemon_response"] == "hi there"
+
+    # persistence across instances (cap is covered by test_history_cap_enforced)
+    hist2 = History(path=path)
+    assert hist2.count() == 2
+    assert hist2.get_all()[0]["user_input"] == "hello user"
+
+
+def test_threaded_add_entry_loses_nothing(tmp_path):
+    import threading
+    from unittest.mock import MagicMock
+    from src.history import History
+    h = History(path=str(tmp_path / "hist.json"), coalescer=MagicMock())
+    barrier = threading.Barrier(4)
+    errors = []
+
+    def work(t):
+        try:
+            barrier.wait(timeout=10)
+            for i in range(25):
+                h.add_entry(f"user{t}-{i}", f"resp{t}-{i}", "idle")
+        except Exception as e:  # pragma: no cover - failure path
+            errors.append(e)
+
+    threads = [threading.Thread(target=work, args=(t,)) for t in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors
+    assert h.count() == 100
+    assert {e["user_input"] for e in h.get_all()} == {
+        f"user{t}-{i}" for t in range(4) for i in range(25)
+    }
 
 
 def test_history_cap_enforced(tmp_path):

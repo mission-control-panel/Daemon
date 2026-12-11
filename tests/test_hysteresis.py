@@ -10,7 +10,7 @@ def test_hysteresis_gap_exists():
 
 def test_click_through_debounce_wider():
     """Click-through debounce should be at least 0.5s."""
-    from src.click_through import _TOGGLE_DEBOUNCE_SEC
+    from src.system.click_through import _TOGGLE_DEBOUNCE_SEC
     assert _TOGGLE_DEBOUNCE_SEC >= 0.5, (
         f"Debounce ({_TOGGLE_DEBOUNCE_SEC}s) should be >= 0.5s"
     )
