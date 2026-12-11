@@ -443,6 +443,7 @@ def test_finalize_quit_flushes_after_aborting_workers(safe_pet_window, monkeypat
     w._typing_buffer = None
     w._mcp_server = MagicMock()
     w._mcp_server.isRunning.return_value = False
+    w._interactive_session_manager = MagicMock()
     monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: order.append("app_quit")))
 
     w._finalize_quit()
@@ -452,6 +453,7 @@ def test_finalize_quit_flushes_after_aborting_workers(safe_pet_window, monkeypat
         assert order.index(f"abort:{name}") < flush_at, order
     assert order[-1] == "app_quit"
     assert order[-2] == "flush"
+    w._interactive_session_manager.close.assert_called_once()
 
 
 # ── TODO 15: chat command parsing edges ───────────────────────────────────

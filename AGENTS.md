@@ -55,7 +55,10 @@ Machine-readable commands: `.agent/manifest.yaml`.
   sandboxed to `data/` (`src/utils/security.py`).
 - **Brain:** `src/brain_schema.py` locked fields (🔒) silently drop LLM updates;
   check the schema before adding fields.
-- **Threads:** reinstantiate `OpencodeWorker` per query; store refill workers in
+- **Threads:** reinstantiate `OpencodeWorker` per query (worker per query,
+  but interactive chat turns share one OpenCode session per run via
+  `OpenCodeSessionManager`, on by default; `DAEMON_REUSE_OPENCODE_SESSIONS=0`
+  restores per-message sessions; autonomous/refill never share it); store refill workers in
   `self._refill_workers[...]` before `start()`; never reuse a finished `QThread`;
   cross-thread via Qt signals only.
 

@@ -1004,6 +1004,7 @@ class PetWindow(QWidget):
         if hasattr(self, '_write_coalescer') and self._write_coalescer:
             self._write_coalescer.stop()
             self._write_coalescer.flush()
+        self._close_opencode_session()
         # Quit the application
         from PyQt6.QtWidgets import QApplication
         QApplication.quit()
@@ -3322,6 +3323,10 @@ class PetWindow(QWidget):
                 self._write_coalescer.flush()
             except Exception as e:
                 logger.warning("crash-recovery flush failed (ignored): %s", e)
+            try:
+                self._close_opencode_session()
+            except Exception as e:
+                logger.warning("crash-recovery session close failed (ignored): %s", e)
             existing(exc_type, exc_value, exc_tb)
 
         sys.excepthook = _hook
