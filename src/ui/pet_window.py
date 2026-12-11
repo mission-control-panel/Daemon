@@ -261,7 +261,7 @@ class PetWindow(QWidget):
         self._typewriter_tick_ms = self._config.get("visuals", {}).get("typewriter_tick_ms", TYPEWRITER_TICK_MS)
         self._typewriter_timer = QTimer(self)
         self._typewriter_timer.timeout.connect(self._tick_typewriter)
-        brain_path = self._config.get("storage", {}).get("brain_path", BRAIN_PATH)
+        brain_path = self._config.get("storage", {}).get("brain_path", BRAIN_PATH).replace("{pet_id}", self._pet_id)
 
         self._memory = Memory(path=brain_path)
         self._history = History(path=brain_path)
@@ -306,7 +306,7 @@ class PetWindow(QWidget):
             rag_retriever=self._rag_retriever,
         )
         self._response_manager = AutonomousResponseManager(
-            cache_path=RESPONSE_CACHE_PATH,
+            cache_path=str(RESPONSE_CACHE_PATH).replace("{pet_id}", self._pet_id),
             write_coalescer=self._write_coalescer,
         )
         self._response_manager.thought_pool.refill_needed.connect(self._on_refill_needed)
@@ -3052,7 +3052,8 @@ class PetWindow(QWidget):
                 match = kw in lower
             if match:
                 self._clear_bubble_queue()
-                self._fsm.transition_to(PetState.SHAKING)
+                # No SHAKING PetState exists anymore (triggered actions render
+                # via _triggered_action below); transitioning raised AttributeError.
                 item = random.choice(responses)
                 self._show_bubble(item["dialogue"])
                 self._triggered_action = item["action"]

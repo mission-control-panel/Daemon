@@ -55,7 +55,6 @@ from src.brain_store import BrainStore
 @pytest.fixture(autouse=True)
 def clear_brain_store_instances(monkeypatch):
     BrainStore._instances.clear()
-    monkeypatch.setattr(BrainStore, '_migrate_v1_data', lambda self: None)
 
 @pytest.fixture(autouse=True)
 def preserve_daemon_config_file():

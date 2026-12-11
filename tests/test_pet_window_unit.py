@@ -235,6 +235,21 @@ def test_mode_manager_set_mode_silent_skips_callbacks():
     assert fired == []
 
 
+def test_typing_debounce_risky_keyword_does_not_crash(safe_pet_window):
+    """Risky-keyword branch used PetState.SHAKING (removed from the enum)."""
+    class _StubBuffer:
+        def get_context(self):
+            return "please rm -rf this folder"
+
+        def char_count(self):
+            return 24
+
+    safe_pet_window._typing_buffer = _StubBuffer()
+    safe_pet_window._show_bubble = MagicMock()
+    safe_pet_window._on_typing_debounce()  # must not raise AttributeError
+    assert safe_pet_window._triggered_action
+
+
 def _seed_stub(tmp_path, prefill: dict[str, str]):
     from src.memory import Memory
     from src.ui.pet_window import PetWindow
