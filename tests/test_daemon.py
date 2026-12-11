@@ -104,3 +104,45 @@ def test_probe_ollama_sets_available_false_on_non_ok_status(monkeypatch):
 
     from src.config import session_get
     assert session_get("ollama_available") is False
+
+
+def test_save_window_on_exit_saves_all_stores_and_never_raises():
+    """TODO 7: finally-path helper saves history/memory/diary even when
+    one save (or the data-state log) raises — it must never mask the
+    original app.exec() exception."""
+    from unittest.mock import MagicMock
+
+    from daemon import _save_window_on_exit
+
+    window = MagicMock()
+    window._log_data_state.side_effect = RuntimeError("log boom")
+    window._history.save.side_effect = RuntimeError("history boom")
+
+    _save_window_on_exit(window)  # must not raise
+
+    window._log_data_state.assert_called_once_with("Shutdown")
+    window._history.save.assert_called_once_with()
+    window._memory.save.assert_called_once_with()
+    window._diary_store.save.assert_called_once_with()
+
+
+def test_save_window_on_exit_none_is_noop():
+    from daemon import _save_window_on_exit
+
+    _save_window_on_exit(None)  # must not raise
+
+
+def test_emergency_flush_saves_diary():
+    """TODO 7: atexit/crash flush saves the diary unconditionally, not
+    only when the coalescer has it marked dirty."""
+    from unittest.mock import MagicMock
+
+    from daemon import _emergency_flush
+
+    window = MagicMock()
+    _emergency_flush(window)
+
+    window._write_coalescer.flush.assert_called_once_with()
+    window._memory.save.assert_called_once_with()
+    window._history.save.assert_called_once_with()
+    window._diary_store.save.assert_called_once_with()

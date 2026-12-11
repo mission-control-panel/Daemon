@@ -29,6 +29,15 @@ faulthandler.enable(file=_crash_fh, all_threads=True)
 
 _original_excepthook = sys.excepthook
 def _crash_hook(exc_type, exc_value, exc_tb):
+    # Best-effort flush if a PetWindow already exists. Pure-Python store
+    # saves only (no Qt calls — unsafe from a crash hook). The pet's own
+    # hook flushes the coalescer before chaining here, and atexit
+    # _emergency_flush re-runs on unwind; this covers the gap where the
+    # Qt loop survives a slot exception (no unwind/atexit yet).
+    try:
+        _emergency_flush(globals().get("_active_pet_window_ref"))
+    except Exception:
+        pass
     with open(_CRASH_LOG, "a") as f:
         f.write(f"\n=== UNHANDLED EXCEPTION: {exc_type.__name__} ===\n")
         f.write(f"Message: {exc_value}\n")
@@ -80,6 +89,35 @@ def _emergency_flush(window: "PetWindow | None" = None) -> None:
             window._history.save()
     except Exception:
         pass
+    try:
+        # Unconditional (not just coalescer-dirty): atexit/crash must not
+        # lose diary entries added without a dirty mark.
+        if hasattr(window, '_diary_store'):
+            window._diary_store.save()
+    except Exception:
+        pass
+
+
+def _save_window_on_exit(window: "PetWindow | None") -> None:
+    """Best-effort brain/history/diary save for daemon.py's finally path.
+
+    Runs whether app.exec() returned or raised; never raises, so it can
+    sit in a finally without masking the original exception.
+    """
+    if window is None:
+        return
+    try:
+        window._log_data_state("Shutdown")
+    except Exception:
+        logger.warning("Shutdown data-state log failed", exc_info=True)
+    for attr in ("_history", "_memory", "_diary_store"):
+        store = getattr(window, attr, None)
+        if store is None:
+            continue
+        try:
+            store.save()
+        except Exception:
+            logger.warning("Shutdown %s save failed", attr, exc_info=True)
 
 
 def _ensure_ffmpeg_on_path():
@@ -367,13 +405,12 @@ def main() -> None:
     try:
         exit_code = app.exec()
     finally:
+        # Save on all exit paths (incl. app.exec() raising) — previously
+        # these sat after the try/finally and were skipped on raise.
+        _save_window_on_exit(window)
         _release_lock(pet_id)
 
     elapsed = int(time.monotonic() - start_time)
-
-    window._log_data_state("Shutdown")
-    window._history.save()
-    window._memory.save()
 
     stop_opencode_serve()
 

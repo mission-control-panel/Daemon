@@ -306,3 +306,92 @@ def test_seed_local_brain_never_evicts_at_cap(tmp_path):
     win, mem = _seed_stub(tmp_path, prefill)
     win._seed_local_brain()
     assert mem.get_all() == prefill
+
+
+@pytest.mark.fast
+def test_ghost_summary_marks_diary_dirty_and_survives_flush(tmp_path):
+    """TODO 7: _on_summary_ready routed through _add_diary_entry, so the
+    ghost-summary entry is dirty-marked and the coalescer flush persists it."""
+    from src.diary_store import DiaryStore
+    from src.history import History
+    from src.memory import Memory
+    from src.write_coalescer import WriteCoalescer
+
+    diary_path = tmp_path / "diary.json"
+    diary = DiaryStore(str(diary_path))
+    win = PetWindow.__new__(PetWindow)
+    win._diary_store = diary
+    win._write_coalescer = WriteCoalescer(
+        memory=Memory(path=str(tmp_path / "mem.json")),
+        history=History(path=str(tmp_path / "hist.json")),
+        diary_store=diary,
+    )
+    win._refresh_rag_records = lambda: None
+    win._summary_on_complete = None
+
+    win._on_summary_ready([{"content": "ghost summary unique entry xyz"}])
+
+    assert any(
+        "ghost summary unique entry xyz" in (e.get("content") or "")
+        for e in diary.get_entries()
+    )
+    assert win._write_coalescer._dirty["diary"] is True
+    win._write_coalescer.flush()
+    assert win._write_coalescer._dirty["diary"] is False
+    assert "ghost summary unique entry xyz" in diary_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.fast
+def test_finalize_quit_flushes_after_aborting_workers(safe_pet_window, monkeypatch):
+    """TODO 7: _finalize_quit aborts/joins workers FIRST, flushes LAST,
+    so no worker can mutate state after the flush."""
+    from PyQt6.QtWidgets import QApplication
+
+    order = []
+
+    class _Worker:
+        def __init__(self, name, running=False):
+            self._name = name
+            self._running = running
+
+        def abort(self):
+            order.append(f"abort:{self._name}")
+
+        def quit(self):
+            order.append(f"quit:{self._name}")
+
+        def wait(self, _ms=None):
+            order.append(f"wait:{self._name}")
+
+        def isRunning(self):
+            return self._running
+
+    class _Coalescer:
+        def stop(self):
+            order.append("coalescer_stop")
+
+        def flush(self):
+            order.append("flush")
+
+    w = safe_pet_window
+    w._summary_worker = None
+    w._write_coalescer = _Coalescer()
+    w._opencode_worker = _Worker("opencode", running=True)
+    w._refill_workers = {"r1": _Worker("refill", running=True)}
+    w._zombie_workers = {_Worker("zombie", running=True)}
+    w._code_analysis_worker = _Worker("code", running=True)
+    w._event_worker = None
+    w._tts = None
+    w._apm_worker = None
+    w._typing_buffer = None
+    w._mcp_server = MagicMock()
+    w._mcp_server.isRunning.return_value = False
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: order.append("app_quit")))
+
+    w._finalize_quit()
+
+    flush_at = order.index("flush")
+    for name in ("opencode", "refill", "zombie", "code"):
+        assert order.index(f"abort:{name}") < flush_at, order
+    assert order[-1] == "app_quit"
+    assert order[-2] == "flush"
