@@ -235,6 +235,40 @@ def test_mode_manager_set_mode_silent_skips_callbacks():
     assert fired == []
 
 
+def test_typing_debounce_risky_keyword_does_not_crash(safe_pet_window):
+    """Risky-keyword branch used PetState.SHAKING (removed from the enum)."""
+    class _StubBuffer:
+        def get_context(self):
+            return "please rm -rf this folder"
+
+        def char_count(self):
+            return 24
+
+    safe_pet_window._typing_buffer = _StubBuffer()
+    safe_pet_window._show_bubble = MagicMock()
+    safe_pet_window._action_layer = MagicMock()
+    safe_pet_window._on_typing_debounce()  # must not raise AttributeError
+    safe_pet_window._action_layer.trigger.assert_called_once()
+    assert safe_pet_window._action_layer.trigger.call_args.args[0] in ("shake", "look_away")
+
+
+def test_deferred_trigger_respects_gcd(safe_pet_window):
+    """A deferred autonomous trigger must not stomp the just-dispatched
+    bubble: _fire_deferred_trigger waits out the GCD window first."""
+    import time as _time
+    w = safe_pet_window
+    w._deferred_trigger_params = {"mode": "chat", "is_autonomous": True}
+    w._dispatch_trigger = MagicMock()
+    w._gcd_expiry_timestamp = _time.time() + 60
+    w._fire_deferred_trigger()
+    w._dispatch_trigger.assert_not_called()
+    assert w._deferred_trigger_params is not None
+    w._gcd_expiry_timestamp = 0
+    w._fire_deferred_trigger()
+    w._dispatch_trigger.assert_called_once()
+    assert w._deferred_trigger_params is None
+
+
 def _seed_stub(tmp_path, prefill: dict[str, str]):
     from src.memory import Memory
     from src.ui.pet_window import PetWindow

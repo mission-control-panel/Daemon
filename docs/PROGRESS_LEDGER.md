@@ -94,6 +94,18 @@
   - `OPENCODE_SERVER_URL` wired through worker/EventStreamWorker/daemon spawn (was saved-but-dead)
   - `test_config_cache` isolation fixed: unpatched `config_set` async saves were truncating the real `daemon_config.json` during test runs (root cause of two truncations; restored from template)
 
+### Task 8: Legacy cleanup — braced paths, v1 migration, dead code
+- **Plan doc**: none (directive-driven; audit backlog in `TODO.md` for later work)
+- **Status**: complete (via PR squash merge, branch `task-8-legacy-cleanup`)
+- **SDD ledger updated**: Yes
+- **Tests**: 917 passed, 2 skipped in 40.5s (gate: green + <50s)
+- **Commits**: PR squash merge (single commit on master)
+- **Rulings**:
+  - `{pet_id}` path templates now formatted at PetWindow call sites; live data copied braced→unbraced and restart-proofed (counts unchanged) before braced originals deleted
+  - `BrainStore._migrate_v1_data` + legacy `.daemon_memory*.json` + stale `.daemon_thoughts.log` deleted after proof; dead `metrics_handler` removed
+  - Risky-keyword typing branch no longer transitions to removed `PetState.SHAKING` (crashed on every risky keyword; regression test added)
+  - Full audit findings recorded in `TODO.md` (18 items) for post-goal work
+
 ## Global Constraints (binding authority)
 
 - **Test Gate**: All tests must pass (`py -m pytest tests/ -v`) and complete in < 50 seconds

@@ -1,5 +1,25 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-11 — Legacy Cleanup + Audit TODO (branch task-8-legacy-cleanup)
+
+- `{pet_id}` path templates formatted at PetWindow call sites (brain + response
+  cache). Live data copied `daemon_brain_{pet_id}.json` → `daemon_brain_kenny.json`
+  (+ cache), restart-proofed (29 facts / 3 diary / history intact, refills OK),
+  then braced originals deleted. Second restart after deletions: counts unchanged.
+- Deleted dead legacy: `BrainStore._migrate_v1_data` (+ call), `data/.daemon_memory.json`,
+  `.daemon_memory_migrated.json`, stale `data/.daemon_thoughts.log` (live log is
+  `daemon_thoughts.log` per template), dead `observability.metrics_handler`,
+  root LLM-artifact strays (`thoughts*.json`, `panicked_thoughts.json` — they regrow
+  from agent sessions; delete-on-sight).
+- Bug found in old logs: `_on_typing_debounce` transitioned to removed
+  `PetState.SHAKING` (AttributeError on every risky keyword) — line removed,
+  regression test added with stub typing buffer.
+- Full-repo audit (ponytail-audit, read-only) recorded in `TODO.md`: 18 findings
+  (7 must-fix incl. BrainStore save race, MCP ungated mutating tools, prompt
+  injection escaping, path-prefix escape, serve-manager kill-anything, broken
+  `query_memory` history branch, shutdown flush ordering). Work after this goal.
+- Suite: 917 passed, 2 skipped, ~40s.
+
 ## 2026-12-11 — Settings Audit Fixes (branch task-7-settings-audit-fixes)
 
 - Removed dead toggles `feature_activity_tracking` + `feature_autonomous_behavior`

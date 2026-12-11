@@ -26,44 +26,11 @@ class BrainStore:
         self.history = []
         self._load()
 
-    def _migrate_v1_data(self):
-        project_root = Path(__file__).parent.parent
-        old_mem = project_root / "data" / ".daemon_memory.json"
-        old_diary = project_root / "data" / ".daemon_diary.json"
-        old_history = project_root / "data" / ".daemon_history.json"
-        
-        migrated = False
-        if old_mem.exists():
-            try:
-                self.facts = json.loads(old_mem.read_text(encoding="utf-8")).get("facts", {})
-                migrated = True
-            except Exception:
-                pass
-        if old_diary.exists():
-            try:
-                diary_data = json.loads(old_diary.read_text(encoding="utf-8"))
-                self.diary = diary_data.get("entries", [])
-                self.diary_synced = diary_data.get("synced", 0)
-                migrated = True
-            except Exception:
-                pass
-        if old_history.exists():
-            try:
-                self.history = json.loads(old_history.read_text(encoding="utf-8")).get("entries", [])
-                migrated = True
-            except Exception:
-                pass
-                
-        if migrated:
-            logger.info("Migrated V1 data to %s", self._path)
-            self.save()
-
     def _load(self):
         main_path = Path(self._path)
         bak_path = Path(self._path + ".bak")
 
         if not main_path.exists() and not bak_path.exists():
-            self._migrate_v1_data()
             return
 
         data = None
