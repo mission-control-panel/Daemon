@@ -1,5 +1,19 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-11 — Serve log rotation cap (branch task-14-log-rotation)
+
+- `%TEMP%\opencode-serve.log` grew unbounded (debug-level serve stdout, ~1MB/day).
+  `_rotate_spawn_log()` rolls it at spawn when >5MB, keeping 2 backups
+  (`.1`/`.2`); runs after the previous serve process is killed and before the
+  new handle opens, failures logged at debug. Daemon's own `logs/` already
+  rotate (10MiB×5 per boot file + 7-day cleanup in `logging_setup.py`) — no
+  change needed there. opencode's own `~/.local/share/opencode` store is
+  opencode's, left untouched.
+- Live config (not in repo): `llm.model_id = openrouter/openrouter/free`
+  (OpenRouter free router via opencode's provider auth) — verified
+  `Refill result: 5 items` after Zen free-quota exhaustion.
+- Suite: 928 passed, 2 skipped, ~30s.
+
 ## 2026-12-11 — Observability scrape-refresh + quota diagnosis (branch task-13-metrics-refresh)
 
 - User: "nothing in observability is working / not connected to opencode, no LLM response".
