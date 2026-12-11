@@ -63,6 +63,37 @@ class TestMCPValidation:
         with pytest.raises(ValueError, match="Path traversal blocked"):
             _validate_mcp_path("../evil.py")
 
+    def test_validate_mcp_path_root_and_nested_allowed(self, tmp_path):
+        root = tmp_path / "root"
+        root.mkdir()
+        assert _validate_mcp_path(".", root=str(root)) == os.path.normpath(str(root))
+        result = _validate_mcp_path("sub/file.txt", root=str(root))
+        assert result == os.path.normpath(str(root / "sub" / "file.txt"))
+
+    def test_validate_mcp_path_sibling_prefix_blocked(self, tmp_path):
+        root = tmp_path / "root"
+        root.mkdir()
+        with pytest.raises(ValueError, match="Path traversal blocked"):
+            _validate_mcp_path("../root_evil/secret.txt", root=str(root))
+
+    def test_validate_mcp_path_junction_escape_blocked(self, tmp_path):
+        import subprocess
+        root = tmp_path / "root"
+        root.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "secret.txt").write_text("x")
+        link = root / "junction_escape"
+        res = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)],
+                               capture_output=True, text=True)
+        if res.returncode != 0:
+            pytest.skip(f"cannot create junction: {res.stderr.strip()}")
+        try:
+            with pytest.raises(ValueError, match="Path traversal blocked"):
+                _validate_mcp_path("junction_escape/secret.txt", root=str(root))
+        finally:
+            os.rmdir(str(link))
+
     def test_validate_read_extension_allowed(self):
         """Test that allowed extensions pass validation."""
         assert _validate_read_extension("test.py") is True

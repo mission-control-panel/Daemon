@@ -82,9 +82,16 @@ def _evict_stale_file_cache() -> None:
             _FILE_CACHE.pop(k, None)
             _CACHE_TIMESTAMPS.pop(k, None)
 def _validate_mcp_path(relative_path: str, root: str = PROJECT_ROOT) -> str:
+    from pathlib import Path
     abs_root = os.path.normpath(os.path.abspath(root))
     normed = os.path.normpath(os.path.join(abs_root, relative_path))
-    if not normed.startswith(abs_root):
+    resolved_root = os.path.normcase(str(Path(abs_root).resolve()))
+    resolved = os.path.normcase(str(Path(normed).resolve()))
+    try:
+        within = os.path.commonpath([resolved, resolved_root]) == resolved_root
+    except ValueError:
+        within = False
+    if not within:
         raise ValueError(f"Path traversal blocked: {relative_path}")
     return normed
 def _validate_read_extension(file_path: str) -> bool:
