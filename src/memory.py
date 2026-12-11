@@ -1,5 +1,6 @@
 from __future__ import annotations
 import logging
+import re
 import threading
 from typing import TYPE_CHECKING
 from src.brain_store import BrainStore
@@ -11,6 +12,18 @@ if TYPE_CHECKING:
     from src.write_coalescer import WriteCoalescer
 
 _MAX_FACTS = 50
+
+_newlines_re = re.compile(r"[\r\n]+")
+
+
+def _normalize_key(key: str) -> str:
+    # Keys are embedded in single-line prompt fields: drop newlines entirely.
+    return _newlines_re.sub("", key).strip()
+
+
+def _normalize_value(value: str) -> str:
+    # Values go into prompts too: collapse each newline run to one space.
+    return _newlines_re.sub(" ", value).strip()
 
 class Memory(StorageBackend):
     # Lock order (never reversed): BrainStore.lock is OUTER (the cross-store
@@ -42,7 +55,7 @@ class Memory(StorageBackend):
     def remember(self, key: str, value: str, coalescer: "WriteCoalescer | None" = None) -> None:
         with self._brain.lock:
             with self._lock:
-                self._facts[key.strip()] = value.strip()
+                self._facts[_normalize_key(key)] = _normalize_value(value)
                 if len(self._facts) > _MAX_FACTS:
                     oldest = sorted(self._facts.keys())[: len(self._facts) - _MAX_FACTS]
                     for k in oldest:
@@ -52,12 +65,12 @@ class Memory(StorageBackend):
     def recall(self, key: str) -> str | None:
         with self._brain.lock:
             with self._lock:
-                return self._facts.get(key)
+                return self._facts.get(_normalize_key(key))
 
     def forget(self, key: str, coalescer: "WriteCoalescer | None" = None) -> bool:
         with self._brain.lock:
             with self._lock:
-                result = self._facts.pop(key, None) is not None
+                result = self._facts.pop(_normalize_key(key), None) is not None
         if result:
             self._dispatch_save(coalescer)
         return result
@@ -97,7 +110,7 @@ class Memory(StorageBackend):
     def get(self, key: str):
         with self._brain.lock:
             with self._lock:
-                return self._facts.get(key)
+                return self._facts.get(_normalize_key(key))
 
     def set(self, key: str, value) -> bool:
         self.remember(key, value)

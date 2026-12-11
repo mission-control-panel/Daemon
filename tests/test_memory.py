@@ -312,3 +312,18 @@ def test_memory_storage_backend_interface(tmp_path):
     
     # test all_entries
     assert mem.all_entries() == [{"id": "user_profession", "content": "coder", "timestamp": ""}]
+
+
+def test_remember_normalizes_embedded_newlines(tmp_path):
+    mem, _ = _make_memory(tmp_path)
+    mem.remember("ke\ny\r\n", "line1\nline2\r\nline3")
+    assert mem.get_all() == {"key": "line1 line2 line3"}
+    assert mem.recall("key") == "line1 line2 line3"
+    assert mem.recall("ke\ny") == "line1 line2 line3"
+
+
+def test_forget_uses_normalized_key(tmp_path):
+    mem, _ = _make_memory(tmp_path)
+    mem.remember("a\nb", "v")
+    assert mem.forget("ab") is True
+    assert mem.forget("a\nb") is False  # already gone
