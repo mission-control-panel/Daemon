@@ -1,5 +1,19 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-11 — get_activity_metrics MCP tool (branch task-12-activity-metrics-tool)
+
+- New read-only MCP tool `get_activity_metrics`: merges PetWindow snapshot
+  (`_activity_snapshot`: APM, keystroke/click rates from split APMWorker deques,
+  idle seconds, typing chars, active window, FSM state, mood/interactions,
+  pet mode, provider, thought-pool size) + machine samplers
+  (`src/system/activity_metrics.py`, stdlib ctypes: CPU% delta, memory load/
+  used/total, process working set, uptime, disk free — each fails soft to None)
+  + screen-time buckets from persisted state. No consent gate (read-only,
+  same tier as `get_screen_time`).
+- APMWorker now keeps separate key/click deques (total APM unchanged).
+- Generated agent tables regenerated (`docs/generated/agent-tables.md`, tool #15).
+- Suite: 924 passed, 2 skipped, ~25s.
+
 ## 2026-12-11 — Settings-open report resolved (no code change)
 
 - User reported "settings is not opening". Root cause: pre-PR44 code called the `current_mode` property as a method in `_open_settings`, crashing Settings on open. PR #44 fixed it; the current instance then logged `Capability settings updated by user` at 11:07:51 — Settings opens and saves. Closed as TODO item 0 (see `TODO.md`).
