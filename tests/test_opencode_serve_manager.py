@@ -340,3 +340,24 @@ def test_session_model_payload_bare_and_empty():
     assert session_model_payload("") is None
     assert session_model_payload(None) is None
     assert session_model_payload("  ") is None
+
+
+def test_rotate_spawn_log_rolls_oversized_file(tmp_path):
+    from src.opencode_serve_manager import _rotate_spawn_log
+    log = tmp_path / "opencode-serve.log"
+    log.write_bytes(b"x" * 101)
+    (tmp_path / "opencode-serve.log.1").write_bytes(b"old1")
+    (tmp_path / "opencode-serve.log.2").write_bytes(b"old2")
+    _rotate_spawn_log(str(log), max_bytes=100)
+    assert not log.exists()
+    assert (tmp_path / "opencode-serve.log.1").read_bytes() == b"x" * 101
+    assert (tmp_path / "opencode-serve.log.2").read_bytes() == b"old1"
+
+
+def test_rotate_spawn_log_leaves_small_file(tmp_path):
+    from src.opencode_serve_manager import _rotate_spawn_log
+    log = tmp_path / "opencode-serve.log"
+    log.write_bytes(b"tiny")
+    _rotate_spawn_log(str(log), max_bytes=100)
+    assert log.read_bytes() == b"tiny"
+    _rotate_spawn_log(str(tmp_path / "missing.log"), max_bytes=100)  # no raise
