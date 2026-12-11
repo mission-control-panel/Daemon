@@ -1,6 +1,9 @@
+import copy
 import json
 import logging
 import os
+import shutil
+import threading
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -24,7 +27,14 @@ class BrainStore:
         self.diary = []
         self.diary_synced = 0
         self.history = []
+        self._lock = threading.RLock()
+        self._tmp_counter = 0
         self._load()
+
+    @property
+    def lock(self) -> threading.RLock:
+        """Per-instance RLock serializing save snapshots/replaces (Task 2 mutators use this)."""
+        return self._lock
 
     def _load(self):
         main_path = Path(self._path)
@@ -52,24 +62,55 @@ class BrainStore:
             self.diary_synced = data.get("diary_synced", 0)
             self.history = data.get("history", [])
 
-    def save(self):
-        data = {
-            "version": self.version,
-            "facts": self.facts,
-            "diary": self.diary,
-            "diary_synced": self.diary_synced,
-            "history": self.history
-        }
-        tmp = self._path + ".tmp"
+    def _fsync_dir(self) -> None:
         try:
-            bak_path = self._path + ".bak"
-            if os.path.exists(self._path):
-                try:
-                    os.replace(self._path, bak_path)
-                except OSError:
-                    pass
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(data, f)
-            os.replace(tmp, self._path)
-        except Exception as e:
-            logger.warning("BrainStore save failed: %s", e)
+            fd = os.open(Path(self._path).parent or ".", os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass  # best-effort (e.g. Windows dirs)
+
+    def save(self) -> bool:
+        # Whole save under the RLock: serializes replaces so a stale
+        # snapshot can never overwrite a newer one; RLock lets a mutator
+        # already holding it call save() reentrantly.
+        with self._lock:
+            tmp_path = None
+            try:
+                self._tmp_counter += 1
+                data = copy.deepcopy({
+                    "version": self.version,
+                    "facts": self.facts,
+                    "diary": self.diary,
+                    "diary_synced": self.diary_synced,
+                    "history": self.history,
+                })
+                tmp_path = (
+                    f"{self._path}.tmp.{os.getpid()}."
+                    f"{threading.get_ident()}.{self._tmp_counter}"
+                )
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+                    f.flush()
+                    os.fsync(f.fileno())
+                # Copy (never move) current main to .bak before replacing:
+                # main exists at every instant, .bak holds previous good.
+                if os.path.exists(self._path):
+                    try:
+                        shutil.copyfile(self._path, self._path + ".bak")
+                    except OSError as e:
+                        logger.warning("BrainStore backup failed: %s", e)
+                os.replace(tmp_path, self._path)
+                tmp_path = None
+                self._fsync_dir()
+                return True
+            except Exception as e:
+                logger.error("BrainStore save failed: %s", e)
+                if tmp_path is not None:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+                return False

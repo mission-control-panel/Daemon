@@ -53,25 +53,31 @@ class WriteCoalescer:
                 continue
             try:
                 if kind == "memory":
-                    self._memory.save()
+                    result = self._memory.save()
                 elif kind == "history":
-                    self._history.save()
+                    result = self._history.save()
                 elif kind == "diary":
-                    self._flush_diary()
+                    result = self._flush_diary()
                 elif kind == "response_cache":
-                    pass
+                    result = None
             except Exception as e:
+                # Keep dirty on failure so a later flush retries.
                 logging.warning(f"[WriteCoalescer] {kind} flush failed: {e}")
-            finally:
-                self._dirty[kind] = False
+                continue
+            if result is False:
+                logging.warning(
+                    f"[WriteCoalescer] {kind} flush failed: save returned False"
+                )
+                continue
+            self._dirty[kind] = False
 
-    def _flush_diary(self) -> None:
+    def _flush_diary(self):
         if self._diary_store is None:
-            return
+            return None
         entries = self._diary_store.get_entries()
         existing = self._diary_store.read()
         synced = existing.get("synced", 0) if existing else 0
-        self._diary_store.write(entries, synced)
+        return self._diary_store.write(entries, synced)
 
     def start(self) -> None:
         if self._timer is not None:

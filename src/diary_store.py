@@ -113,14 +113,14 @@ class DiaryStore(StorageBackend):
         self._diary_entries = _migrate_entries(self._diary_entries)
         return {"entries": self._diary_entries, "synced": self._diary_synced}
 
-    def write(self, entries: list, synced: int) -> None:
+    def write(self, entries: list, synced: int) -> bool:
         converted = _migrate_entries(entries)
         self._diary_entries = list(converted)
         capped = self.prune(converted)
         self._diary_entries = capped
         self._diary_synced = synced
         self._has_written = True
-        self._brain.save()
+        return self._brain.save()
 
     def add_diary_entry(self, content: str, timestamp: int = 0, **kwargs) -> bool:
         entry_hash = calculate_content_hash(content)

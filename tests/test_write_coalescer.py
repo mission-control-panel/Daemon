@@ -148,15 +148,39 @@ def test_stop_stops_timer(qapp, tmp_path):
     assert not c._timer.isActive()
 
 
-def test_flush_clears_flag_on_failure(qapp, tmp_path):
+def test_flush_keeps_flag_on_failure(qapp, tmp_path):
     mem = MagicMock()
     mem.save.side_effect = Exception("fail")
     c = _make_coalescer(tmp_path, memory=mem)
     c.mark_dirty("memory")
     c.flush()
     c.flush()
-    assert mem.save.call_count == 1
+    # Failed save must stay dirty so the retry actually re-attempts.
+    assert mem.save.call_count == 2
+    assert c._dirty["memory"]
+
+
+def test_flush_keeps_flag_when_save_returns_false_then_clears_on_retry(qapp, tmp_path):
+    mem = MagicMock()
+    mem.save.side_effect = [False, True]
+    c = _make_coalescer(tmp_path, memory=mem)
+    c.mark_dirty("memory")
+    c.flush()
+    assert c._dirty["memory"]
+    c.flush()
+    assert mem.save.call_count == 2
     assert not c._dirty["memory"]
+
+
+def test_flush_keeps_diary_dirty_when_write_returns_false(qapp, tmp_path):
+    diary_store = MagicMock()
+    diary_store.read.return_value = None
+    diary_store.get_entries.return_value = []
+    diary_store.write.return_value = False
+    c = _make_coalescer(tmp_path, diary_store=diary_store)
+    c.mark_dirty("diary")
+    c.flush()
+    assert c._dirty["diary"]
 
 
 class TestWriteCoalescerEdgeCases:

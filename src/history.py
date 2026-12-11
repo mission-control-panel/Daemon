@@ -80,11 +80,11 @@ class History(StorageBackend):
             lines.append(f'- You: "{user}" ? Daemon: "{daemon}"')
         return "\n".join(lines)
 
-    def save(self) -> None:
-        self._save()
+    def save(self) -> bool:
+        return self._save()
 
-    def _save(self) -> None:
-        self._brain.save()
+    def _save(self) -> bool:
+        return self._brain.save()
 
     def _load(self) -> None:
         self._brain._load()

@@ -1,0 +1,111 @@
+"""Tests for BrainStore atomic save (TODO 1)."""
+import json
+import os
+import threading
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+
+def _make_brain(tmp_path):
+    from src.brain_store import BrainStore
+    BrainStore._instances.clear()
+    path = str(tmp_path / "brain.json")
+    return BrainStore.get_instance(path), path
+
+
+def test_save_returns_true_and_roundtrips(tmp_path):
+    brain, path = _make_brain(tmp_path)
+    brain.facts["a"] = "1"
+    assert brain.save() is True
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert raw["facts"] == {"a": "1"}
+
+
+def test_lock_property_is_reentrant(tmp_path):
+    brain, _ = _make_brain(tmp_path)
+    assert brain.lock is brain.lock
+    assert brain.lock.acquire(blocking=False)
+    try:
+        # Plain Lock would fail here; RLock allows same-thread reentry.
+        assert brain.lock.acquire(blocking=False)
+        brain.lock.release()
+    finally:
+        brain.lock.release()
+
+
+def test_failed_replace_leaves_previous_main_intact(tmp_path):
+    brain, path = _make_brain(tmp_path)
+    brain.facts["good"] = "v1"
+    assert brain.save() is True
+
+    brain.facts["good"] = "v2"
+    real_replace = os.replace
+
+    def flaky_replace(src, dst, *args, **kwargs):
+        if dst == path:
+            raise OSError("simulated replace failure")
+        return real_replace(src, dst, *args, **kwargs)
+
+    with patch("src.brain_store.os.replace", side_effect=flaky_replace):
+        assert brain.save() is False
+
+    # Previous main content intact and loadable, no tmp leftovers.
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert raw["facts"] == {"good": "v1"}
+    assert not list(tmp_path.glob("*.tmp.*"))
+
+
+def test_concurrent_saves_produce_valid_file(tmp_path):
+    brain, path = _make_brain(tmp_path)
+    n_threads = 8
+    barrier = threading.Barrier(n_threads)
+    results = []
+    errors = []
+
+    def worker(i):
+        try:
+            brain.facts[f"k{i}"] = f"v{i}"
+            barrier.wait(timeout=10)
+            for _ in range(15):
+                results.append(brain.save())
+        except Exception as e:  # pragma: no cover - failure path
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(n_threads)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors
+    assert results and all(results)
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert raw["facts"] == {f"k{i}": f"v{i}" for i in range(n_threads)}
+
+
+def test_bak_holds_previous_good_after_second_save(tmp_path):
+    brain, path = _make_brain(tmp_path)
+    brain.facts["x"] = "v1"
+    assert brain.save() is True
+    brain.facts["x"] = "v2"
+    assert brain.save() is True
+
+    bak = json.loads(Path(path + ".bak").read_text(encoding="utf-8"))
+    assert bak["facts"] == {"x": "v1"}
+    main = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert main["facts"] == {"x": "v2"}
+
+
+def test_corrupt_main_falls_back_to_bak(tmp_path):
+    brain, path = _make_brain(tmp_path)
+    brain.facts["rescue"] = "me"
+    assert brain.save() is True
+    assert brain.save() is True  # second save copies good main to .bak
+
+    Path(path).write_text("garbage", encoding="utf-8")
+    from src.brain_store import BrainStore
+    BrainStore._instances.clear()
+    brain2 = BrainStore.get_instance(path)
+    assert brain2.facts.get("rescue") == "me"
