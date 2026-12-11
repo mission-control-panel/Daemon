@@ -121,10 +121,8 @@
   },
   "storage": {
     "brain_path": "data/daemon_brain_{pet_id}.json",
-    "session_path": "data/daemon_session_{pet_id}.json",
     "response_cache_path": "data/daemon_response_cache_{pet_id}.json",
     "state_path": "data/daemon_state.json",
-    "auth_token_path": "data/daemon_auth.json",
     "thoughts_log_path": "data/daemon_thoughts.log"
   },
   "visuals": {

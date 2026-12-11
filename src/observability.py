@@ -630,21 +630,6 @@ def update_thought_pool_size(pool_type: str, size: int) -> None:
 # Metrics Endpoint (for Prometheus scraping)
 # =============================================================================
 
-async def metrics_handler(request: Any) -> Any:
-    """ASGI handler for /metrics endpoint (for use with FastAPI/Starlette).
-
-    If using a different framework, call `_metrics.metrics_endpoint()` directly.
-    """
-    if _metrics:
-        from aiohttp import web
-        return web.Response(
-            body=_metrics.metrics_endpoint(),
-            content_type=CONTENT_TYPE_LATEST,
-        )
-    from aiohttp import web
-    return web.Response(status=503, text="Metrics not initialized")
-
-
 def get_metrics_output() -> bytes:
     """Get metrics output for Prometheus scraping (sync version)."""
     if _metrics:

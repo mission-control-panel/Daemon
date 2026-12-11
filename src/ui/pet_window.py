@@ -261,7 +261,7 @@ class PetWindow(QWidget):
         self._typewriter_tick_ms = self._config.get("visuals", {}).get("typewriter_tick_ms", TYPEWRITER_TICK_MS)
         self._typewriter_timer = QTimer(self)
         self._typewriter_timer.timeout.connect(self._tick_typewriter)
-        brain_path = self._config.get("storage", {}).get("brain_path", BRAIN_PATH)
+        brain_path = str(self._config.get("storage", {}).get("brain_path", BRAIN_PATH)).replace("{pet_id}", self._pet_id)
 
         self._memory = Memory(path=brain_path)
         self._history = History(path=brain_path)
@@ -306,7 +306,7 @@ class PetWindow(QWidget):
             rag_retriever=self._rag_retriever,
         )
         self._response_manager = AutonomousResponseManager(
-            cache_path=RESPONSE_CACHE_PATH,
+            cache_path=str(RESPONSE_CACHE_PATH).replace("{pet_id}", self._pet_id),
             write_coalescer=self._write_coalescer,
         )
         self._response_manager.thought_pool.refill_needed.connect(self._on_refill_needed)
@@ -2887,6 +2887,21 @@ class PetWindow(QWidget):
             return
         params = self._deferred_trigger_params
         if params is not None:
+            # Respect the GCD set by the bubble just dispatched: firing now
+            # would let this trigger's streaming partials overwrite that
+            # bubble within ~1s of it appearing. Re-schedule instead.
+            gcd_expiry = getattr(self, "_gcd_expiry_timestamp", 0) or 0
+            remaining = gcd_expiry - time.time()
+            if remaining > 0:
+                logger.debug("Deferred trigger waiting for GCD (%.1fs left)", remaining)
+                timer = getattr(self, "_deferred_gcd_timer", None)
+                if timer is None:
+                    timer = QTimer(self)
+                    timer.setSingleShot(True)
+                    timer.timeout.connect(self._fire_deferred_trigger)
+                    self._deferred_gcd_timer = timer
+                timer.start(int(remaining * 1000) + 50)
+                return
             self._deferred_trigger_params = None
             if params.get("is_autonomous", True) and self._current_apm > 80:
                 logger.info("Discarding deferred trigger: APM > 80 (flow state)")
@@ -3052,10 +3067,11 @@ class PetWindow(QWidget):
                 match = kw in lower
             if match:
                 self._clear_bubble_queue()
-                self._fsm.transition_to(PetState.SHAKING)
+                # No SHAKING PetState exists anymore (triggered actions render
+                # via ActionLayer); transitioning raised AttributeError.
                 item = random.choice(responses)
                 self._show_bubble(item["dialogue"])
-                self._triggered_action = item["action"]
+                self._action_layer.trigger(item["action"])
                 self._typing_last_len = self._typing_buffer.char_count()
                 return
 

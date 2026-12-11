@@ -60,7 +60,7 @@ Transparent always-on-top Windows desktop companion built with PyQt6. Named **Da
 **Python:** use `py` (not `python` or `python3`) — Windows py launcher
 **Tests:** `py -m pytest tests/ -v`
 **Stack:** Python 3.14, PyQt6, pynput, ctypes (Win32), requests, comtypes, Pillow, pyttsx3
-**Test count:** 823 passed, 3 failed (pre-existing diary compaction, out of scope), 1 skipped across 57 test files
+**Test count:** 917 passed, 2 skipped across 98 test files (per `memory/project-dev-memory.md`, 2026-12-11)
 
 ## Package Architecture (Phase 1 — completed 2026-06-23)
 
@@ -425,7 +425,7 @@ All 9 emotions are now declared as `EmotionProfile` dataclasses in `EMOTION_PROF
 
 ---
 
-## MCP Server (29 Tools on port 4097)
+## MCP Server (30 Tools on port 4097)
 
 In-process JSON-RPC 2.0 HTTP server. SSE init at GET /sse, messages at POST /message.
 Also serves HTTP endpoints: `/health`, `/metrics`, `/log`.
@@ -459,6 +459,9 @@ Also serves HTTP endpoints: `/health`, `/metrics`, `/log`.
 | 25 | `uia_interact_element` | allow_window_management | query, action, text, window_handle |
 | 26 | `vision_capture_screen` | allow_window_management | region, add_grid, add_som |
 | 27 | `vision_click_coordinate` | allow_mouse_interference | x, y, click_type, smooth, duration |
+| 28 | `query_semantic_memory` | feature `memory_sync` (`FEATURE_TOOL_MAP`) | query, limit |
+| 29 | `lsp_get_diagnostics` | feature `code_intelligence` (`FEATURE_TOOL_MAP`) | path (optional) |
+| 30 | `lsp_get_symbol_info` | feature `code_intelligence` (`FEATURE_TOOL_MAP`) | path, line, column |
 
 **HTTP Endpoints:**
 | Endpoint | Method | Description |
@@ -525,7 +528,7 @@ Single unified `ThoughtPool` with 4 item types:
 
 ## File Map
 
-### Source (`src/` — 35 files)
+### Source (`src/` — 85 .py files)
 
 | File | Class/Module | Responsibility |
 |------|-------------|----------------|
@@ -560,7 +563,7 @@ Single unified `ThoughtPool` with 4 item types:
 | `llm/ollama_worker.py` | `OllamaWorker(QThread)` | Stateless Ollama HTTP bridge; maps MCP tools to Ollama native `tools`; falls back to opencode on parse failure |
 | `thought_log_dialog.py` | `ThoughtLogDialog(QDialog)` | Matrix-style green-on-black log viewer, 1s refresh |
 | `fsm_bridge.py` | `FSMActionBridge(QObject)` | pyqtSignal relay: MCP thread → Qt main thread |
-| `mcp_server.py` | `MCPServer`, `MCPHandler` | JSON-RPC 2.0 HTTP on :4097, 11 tools, consent gating |
+| `mcp_server.py` | `MCPServer`, `MCPHandler` | JSON-RPC 2.0 HTTP on :4097, 30 MCP tools, consent gating |
 | `logging_setup.py` | `setup_logging` | RotatingFileHandler, 7-day cleanup, per-module levels |
 | `system_dialogs.json` | — | 21 pre-baked Kenny system event responses |
 | `utils/security.py` | `is_safe_write_path` | Write sandbox: all writes restricted to data/ |
@@ -572,10 +575,10 @@ Single unified `ThoughtPool` with 4 item types:
 | `daemon.py` | Entry point: argparse, PID lock, crash hook, shutdown |
 
 | `scripts/generate_ast_map.py` | AST parser → data/codebase_map.json (29 classes, 33 functions) |
-| `.opencode/skills/kenny/SKILL.md` | Kenny persona, 12 MCP tools, profanity param (`full`/`moderate`/`sfw`), two-stage output contract (investigation = natural language, generation = strict JSON), locked brain fields, Mixed-Bag item types, spatial TTL guidance (loaded natively by opencode serve) |
+| `.opencode/skills/kenny/SKILL.md` | Kenny persona, MCP tool arsenal (18 documented of 30 server tools), profanity param (`full`/`moderate`/`sfw`), two-stage output contract (investigation = natural language, generation = strict JSON), locked brain fields, Mixed-Bag item types, spatial TTL guidance (loaded natively by opencode serve) |
 | `daemon.spec` | PyInstaller --onefile spec (⚠️ references deleted assets/) |
 
-### Tests (`tests/` — 49 files)
+### Tests (`tests/` — 98 files)
 
 | File | Coverage |
 |------|----------|
@@ -717,7 +720,7 @@ Config values override constants.py at startup via `setattr(constants, key, val)
 | **Two-timer drift risk** | Idle tracking inaccuracy | Use `time.monotonic()` deltas instead of tick counting | ✅ Fixed |
 | **OpencodeWorker fragile JSON parse** | Silent failures, hard to debug | Enforce schema at LLM level; single strict parse | ✅ Fixed | Enhanced diagnostics (Phase 51) |
 | **Consent matrix tier inconsistency** | UX confusion | Remap tools: toast→notifications, screenshot→media_access | ❌ Pending |
-| **No structured logging/observability** | Production debugging impossible | Add `structlog`, Prometheus metrics, OpenTelemetry tracing | ❌ Pending |
+| **No structured logging/observability** | Production debugging impossible | Add `structlog`, Prometheus metrics, OpenTelemetry tracing | ✅ Fixed (structlog + Prometheus in `src/observability.py` / `src/logging_setup.py`, exposed on `/metrics`+`/health`; OTEL tracing still absent) |
 | **No MCP server health check** | Silent tool failures | Add port 4097 check to `_on_health_check` | ✅ Fixed | `/health` endpoint + boot timing instrumentation (Phase 51) |
 
 ## 🔧 MEDIUM-PRIORITY FIXES
@@ -807,7 +810,7 @@ FSMActionBridge relays MCP handler thread → main Qt thread. No mutexes needed.
 | `ImportError` / circular import | Violation of `ui → autonomy → {llm, system}` import boundary | Run `graphify path "<module>" "<module>"` to analyze import chains; ensure no reverse imports |
 | AttributeError: `_force_quit` not set | Test mock creates PetWindow without calling `__init__` | Use `self.__dict__.get('_force_quit', False)` instead of `self._force_quit` |
 | `Brain disconnected` on startup | opencode serve process not running or port 4096 in TIME_WAIT | Wait 60s for TIME_WAIT to expire, or manually run `opencode serve` from terminal |
-| JSON parse failure floods logs | LLM returns unexpected output format | Check `_is_fallback_flood` dedup in `strands_worker.py`; reduce model stutter in `context_manager.py` |
+| JSON parse failure floods logs | LLM returns unexpected output format | Check parse-failure logging in `src/llm/opencode_worker.py`; reduce model stutter in `context_manager.py` |
 | Config KeyError on boot | New config key added without updating `data/daemon_config.json` | Add the key to the config file or provide a migration script — there is NO `DEFAULT_CONFIG` |
 
 ---

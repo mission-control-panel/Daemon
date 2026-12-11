@@ -303,6 +303,13 @@ class SettingsDialog(QDialog):
         QApplication.processEvents()
         self.value_changed.emit()
 
+    def _safe_emit(self, signal, *args) -> None:
+        """Emit from a background probe thread; the dialog may already be closed."""
+        try:
+            signal.emit(*args)
+        except RuntimeError:
+            pass
+
     def _refresh_ollama_models(self) -> None:
         """Probe Ollama for available models on a background thread."""
         url = self._ollama_url_edit.text().strip().rstrip("/")
@@ -315,7 +322,7 @@ class SettingsDialog(QDialog):
                     models = [m.get("name", "") for m in resp.json().get("models", [])]
             except requests.RequestException:
                 pass
-            self._models_fetched.emit(models)
+            self._safe_emit(self._models_fetched, models)
 
         threading.Thread(target=_work, daemon=True).start()
 
@@ -351,19 +358,21 @@ class SettingsDialog(QDialog):
                 if resp.status_code == 200:
                     caps = resp.json().get("capabilities", [])
                     if "tools" not in caps:
-                        self._model_validated.emit(
+                        self._safe_emit(
+                            self._model_validated,
                             "Status: warning (completion-only model, tool-calling disabled)",
                             "color: #ff4444; font-weight: bold;",
                         )
                     else:
-                        self._model_validated.emit(
+                        self._safe_emit(
+                            self._model_validated,
                             "Status: ready (supports tool-calling)",
                             "color: #6BCB77; font-weight: bold;",
                         )
                 else:
-                    self._model_validated.emit("Status: unknown model details", "")
+                    self._safe_emit(self._model_validated, "Status: unknown model details", "")
             except requests.RequestException:
-                self._model_validated.emit("Status: Ollama offline", "color: #ff4444;")
+                self._safe_emit(self._model_validated, "Status: Ollama offline", "color: #ff4444;")
 
         threading.Thread(target=_work, daemon=True).start()
 
