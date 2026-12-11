@@ -106,6 +106,29 @@ class TestSessionReuse:
         assert manager.turns == 0
         assert requests_mock.delete.call_count == 1
 
+    @patch("src.llm.opencode_session_manager.requests")
+    def test_record_result_stale_session_id_is_noop(self, requests_mock):
+        """Fix round 1 (b): stale-id result must not discard/refresh the
+        currently held session; current-id failure still discards."""
+        requests_mock.post.return_value.status_code = 200
+        requests_mock.post.return_value.json.return_value = {"id": "ses_current"}
+        requests_mock.get.return_value.status_code = 200
+        manager = OpenCodeSessionManager(enabled=True)
+        assert manager.acquire() == "ses_current"
+
+        manager.record_result(False, "ses_stale")
+        assert manager.session_id == "ses_current"
+        requests_mock.delete.assert_not_called()
+
+        last_used = manager._last_used
+        manager.record_result(True, "ses_stale")
+        assert manager._last_used == last_used
+
+        manager.record_result(False, "ses_current")
+        assert manager.session_id is None
+        assert requests_mock.delete.call_count == 1
+        assert requests_mock.delete.call_args[0][0].endswith("/api/session/ses_current")
+
     def test_worker_with_managed_session_does_not_delete(self, qapp):
         from src.llm.opencode_worker import OpencodeWorker
         fake_manager = MagicMock()
@@ -118,8 +141,52 @@ class TestSessionReuse:
 
         worker.run()
 
-        fake_manager.record_result.assert_called_once_with(True)
+        fake_manager.record_result.assert_called_once_with(True, "ses_managed")
         worker._delete_session.assert_not_called()
+
+    @patch("src.llm.opencode_session_manager.requests")
+    def test_aborted_worker_finally_spares_successors_session(self, requests_mock, qapp):
+        """Fix round 1 (a): W1 preempted mid-turn; W2 acquires the same
+        managed session before W1's finally runs. W1's aborted finally must
+        NOT discard/delete the session under W2 (review Important 1)."""
+        from src.llm.opencode_worker import OpencodeWorker
+        requests_mock.post.return_value.status_code = 200
+        requests_mock.post.return_value.json.return_value = {"id": "ses_1"}
+        requests_mock.get.return_value.status_code = 200
+        manager = OpenCodeSessionManager(enabled=True)
+        w1 = OpencodeWorker(prompt="hi", session_manager=manager)
+
+        def _preempted_turn(session_id, _text):
+            # Simulate preempt: successor acquires same session first,
+            # then this turn winds down aborted with no successful reply.
+            assert manager.acquire() == "ses_1"  # W2 acquires
+            w1._abort = True
+            return ""
+
+        w1._post_message_streaming = MagicMock(side_effect=_preempted_turn)
+        w1._delete_session = MagicMock()
+        w1.run()
+
+        assert manager.session_id == "ses_1"
+        requests_mock.delete.assert_not_called()
+        w1._delete_session.assert_not_called()
+
+    @patch("src.llm.opencode_session_manager.requests")
+    def test_failed_nonaborted_worker_still_discards_session(self, requests_mock, qapp):
+        """Guard against over-skipping: a genuine (non-abort) failure still
+        reports False with its session id and the manager discards it."""
+        from src.llm.opencode_worker import OpencodeWorker
+        requests_mock.post.return_value.status_code = 200
+        requests_mock.post.return_value.json.return_value = {"id": "ses_1"}
+        requests_mock.get.return_value.status_code = 200
+        manager = OpenCodeSessionManager(enabled=True)
+        worker = OpencodeWorker(prompt="hi", session_manager=manager)
+        worker._post_message_streaming = MagicMock(return_value="")
+
+        worker.run()
+
+        assert manager.session_id is None
+        assert requests_mock.delete.call_count == 1
 
     def test_worker_without_manager_deletes_ephemeral_session(self, qapp):
         from src.llm.opencode_worker import OpencodeWorker

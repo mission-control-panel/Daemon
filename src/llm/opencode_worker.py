@@ -183,7 +183,11 @@ class OpencodeWorker(QThread):
             if self._stream_thread and self._stream_thread.is_alive():
                 self._stream_thread.join(timeout=1)
             if self._session_manager is not None and self._using_managed_session:
-                self._session_manager.record_result(self._session_request_succeeded)
+                # An aborted (preempted) turn must not report failure: its
+                # successor may already hold this session. Success unchanged.
+                if not (self._abort and not self._session_request_succeeded):
+                    self._session_manager.record_result(
+                        self._session_request_succeeded, session_id)
             else:
                 self._delete_session(session_id)
             self._active_session_id = None
