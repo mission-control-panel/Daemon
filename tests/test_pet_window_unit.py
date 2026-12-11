@@ -291,6 +291,81 @@ def test_settings_log_level_consent_round_trips(safe_pet_window):
         dlg.deleteLater()
 
 
+def _provider_switch_window(window, provider, url):
+    window._llm_provider = provider
+    window._config = {
+        **window._config,
+        "llm": {**window._config.get("llm", {}), "server_url": url, "engine": provider},
+    }
+    old_manager = MagicMock()
+    window._interactive_session_manager = old_manager
+    window._ensure_ollama_manager = MagicMock()
+    window._teardown_ollama_manager = MagicMock()
+    window._start_event_worker = MagicMock()
+    window._stop_event_worker = MagicMock()
+    return old_manager
+
+
+@pytest.mark.fast
+def test_provider_switch_to_ollama_closes_session_manager(safe_pet_window):
+    """E2: opencode->ollama (+ URL change) closes the old manager and
+    does not recreate one (Ollama workers never receive it)."""
+    old_manager = _provider_switch_window(safe_pet_window, "opencode", "http://old:4096")
+    with patch("src.config.save_config", lambda cfg: None), \
+            patch("src.ui.pet_window.OpenCodeSessionManager") as mgr_cls:
+        safe_pet_window._save_settings(
+            {"LLM_PROVIDER": "ollama", "OPENCODE_SERVER_URL": "http://new:4096"})
+    old_manager.close.assert_called_once()
+    mgr_cls.assert_not_called()
+    assert safe_pet_window._interactive_session_manager is None
+    assert safe_pet_window._llm_provider == "ollama"
+
+
+@pytest.mark.fast
+def test_provider_switch_to_opencode_creates_fresh_manager(safe_pet_window):
+    """E2: ollama->opencode (+ URL change) closes the stale manager and
+    creates a fresh one bound to the new URL."""
+    old_manager = _provider_switch_window(safe_pet_window, "ollama", "http://old:4096")
+    with patch("src.config.save_config", lambda cfg: None), \
+            patch("src.ui.pet_window.OpenCodeSessionManager") as mgr_cls:
+        safe_pet_window._save_settings(
+            {"LLM_PROVIDER": "opencode", "OPENCODE_SERVER_URL": "http://new:4096"})
+    old_manager.close.assert_called_once()
+    mgr_cls.assert_called_once_with("http://new:4096")
+    assert safe_pet_window._interactive_session_manager is mgr_cls.return_value
+    assert safe_pet_window._llm_provider == "opencode"
+
+
+@pytest.mark.fast
+def test_url_only_change_still_recreates_session_manager(safe_pet_window):
+    """E2: URL-only change (provider stays opencode) keeps the existing
+    close+recreate behavior, including the event-worker restart."""
+    old_manager = _provider_switch_window(safe_pet_window, "opencode", "http://old:4096")
+    with patch("src.config.save_config", lambda cfg: None), \
+            patch("src.ui.pet_window.OpenCodeSessionManager") as mgr_cls:
+        safe_pet_window._save_settings(
+            {"LLM_PROVIDER": "opencode", "OPENCODE_SERVER_URL": "http://new:4096"})
+    old_manager.close.assert_called_once()
+    mgr_cls.assert_called_once_with("http://new:4096")
+    assert safe_pet_window._interactive_session_manager is mgr_cls.return_value
+    safe_pet_window._stop_event_worker.assert_called_once()
+    safe_pet_window._start_event_worker.assert_called_once()
+
+
+@pytest.mark.fast
+def test_no_provider_or_url_change_keeps_session_manager(safe_pet_window):
+    """E2: when neither provider nor server URL changes, the session
+    manager is left untouched."""
+    old_manager = _provider_switch_window(safe_pet_window, "opencode", "http://old:4096")
+    with patch("src.config.save_config", lambda cfg: None), \
+            patch("src.ui.pet_window.OpenCodeSessionManager") as mgr_cls:
+        safe_pet_window._save_settings(
+            {"LLM_PROVIDER": "opencode", "OPENCODE_SERVER_URL": "http://old:4096"})
+    old_manager.close.assert_not_called()
+    mgr_cls.assert_not_called()
+    assert safe_pet_window._interactive_session_manager is old_manager
+
+
 def test_mode_manager_set_mode_silent_skips_callbacks():
     """Settings applies mode silently: the registered callback performs a
     shutdown sequence and must not fire from a settings save."""

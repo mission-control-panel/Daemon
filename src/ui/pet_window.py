@@ -1352,7 +1352,10 @@ class PetWindow(QWidget):
 
         # Orchestrate provider lifecycle when the active brain changes.
         new_provider = values.get("LLM_PROVIDER", "opencode")
-        if new_provider != self._llm_provider:
+        old_provider = self._llm_provider
+        provider_changed = new_provider != old_provider
+        url_changed = values.get("OPENCODE_SERVER_URL") != old_server_url
+        if provider_changed:
             if new_provider == "ollama":
                 self._ensure_ollama_manager()
                 self._stop_event_worker()
@@ -1366,16 +1369,24 @@ class PetWindow(QWidget):
             # URL/model edited while Ollama stays active: recreate its manager.
             self._teardown_ollama_manager()
             self._ensure_ollama_manager()
-        if values.get("OPENCODE_SERVER_URL") != old_server_url and new_provider == "opencode":
-            # Event worker + interactive session manager hold the old URL.
-            self._stop_event_worker()
-            self._start_event_worker()
+        if (provider_changed or url_changed) and (
+            old_provider == "opencode" or new_provider == "opencode"
+        ):
+            # Interactive session manager holds the old provider/URL. On a
+            # URL-only change the event worker must restart too; on a provider
+            # switch it was already started/stopped above.
+            if url_changed and not provider_changed:
+                self._stop_event_worker()
+                self._start_event_worker()
             old_manager = getattr(self, "_interactive_session_manager", None)
             if old_manager is not None:
                 old_manager.close()
-            self._interactive_session_manager = OpenCodeSessionManager(
-                values.get("OPENCODE_SERVER_URL") or DEFAULT_SERVER_URL
-            )
+            if new_provider == "opencode":
+                self._interactive_session_manager = OpenCodeSessionManager(
+                    values.get("OPENCODE_SERVER_URL") or DEFAULT_SERVER_URL
+                )
+            else:
+                self._interactive_session_manager = None
         self._llm_provider = new_provider
         if hasattr(self, "_provider_gateway"):
             self._provider_gateway.preferred = new_provider
