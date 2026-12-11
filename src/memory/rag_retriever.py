@@ -18,7 +18,7 @@ class RAGRetriever:
         embedding_engine: EmbeddingEngine,
         *,
         records: Iterable[dict[str, Any]] = (),
-        min_score: float = 0.0,
+        min_score: float = 0.1,
     ) -> None:
         if not 0.0 <= min_score <= 1.0:
             raise ValueError("min_score must be between 0 and 1")

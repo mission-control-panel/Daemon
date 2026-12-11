@@ -66,6 +66,28 @@ def test_build_user_trigger_has_response_framing():
     assert "User: hello" in prompt
 
 
+def test_rebuilt_prompt_reflects_memory_change():
+    # TODO 10: prompt cache key excluded memory; nickname change was stale.
+    from src.llm.context_manager import ContextManager
+
+    class _Mem:
+        def __init__(self):
+            self.d = {"user_nickname": "Alice"}
+
+        def get_all(self):
+            return dict(self.d)
+
+    cm = ContextManager.__new__(ContextManager)
+    cm._snapshot = {}
+    cm._memory = _Mem()
+    p1 = cm.build_user_trigger("user_input", "hi", 10, 0.0)
+    assert "Alice" in p1
+    cm._memory.d["user_nickname"] = "Bob"
+    p2 = cm.build_user_trigger("user_input", "hi", 10, 0.0)
+    assert "Bob" in p2
+    assert "Alice" not in p2
+
+
 def test_build_autonomous_trigger_has_internal_monologue():
     from src.llm.context_manager import ContextManager
     cm = ContextManager.__new__(ContextManager)

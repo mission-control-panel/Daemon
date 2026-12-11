@@ -15,6 +15,23 @@ def test_offline_retrieval_ranks_local_records():
     assert results[0]["score"] > 0
 
 
+def test_word_order_does_not_change_embedding():
+    engine = EmbeddingEngine(dimension=64)
+    a = engine.embed("python programming language")
+    b = engine.embed("language programming python")
+    assert EmbeddingEngine.cosine_similarity(a, b) > 0.9
+
+
+def test_zero_score_records_excluded_by_default():
+    def provider(text):
+        return [1.0, 0.0, 0.0, 0.0] if "record" in text else [0.0, 1.0, 0.0, 0.0]
+
+    engine = EmbeddingEngine(dimension=4, provider=provider)
+    retriever = RAGRetriever(engine, records=[{"id": "r", "content": "record text"}])
+    assert retriever.min_score > 0
+    assert retriever.retrieve("queryword") == []
+
+
 def test_retrieval_logs_backend_and_result_count(caplog):
     import logging
 

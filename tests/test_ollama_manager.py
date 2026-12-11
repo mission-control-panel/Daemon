@@ -9,6 +9,25 @@ class TestOllamaManager:
         mgr = OllamaManager()
         assert hasattr(mgr, "status_changed")
 
+    def test_health_check_does_not_reset_retries_on_spawn(self):
+        # TODO 11: _start_health_check reset _retries=0 on every spawn,
+        # defeating the <3 cap in _retry_or_error -> infinite respawn loop.
+        mgr = OllamaManager()
+        mgr._retries = 2
+        mgr._start_health_check()
+        try:
+            assert mgr._retries == 2
+        finally:
+            mgr._stop_health_timer()
+
+    def test_retry_cap_emits_error_instead_of_respawning(self):
+        mgr = OllamaManager()
+        errors = []
+        mgr.error_occurred.connect(errors.append)
+        mgr._retries = 3
+        mgr._retry_or_error()
+        assert errors == ["ollama_crashed"]
+
     @patch("src.llm.ollama_manager.shutil.which", return_value=None)
     @patch.object(OllamaManager, "_is_ollama_running", return_value=False)
     def test_ollama_not_found(self, mock_health, mock_which):

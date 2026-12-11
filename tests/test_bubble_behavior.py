@@ -243,6 +243,39 @@ class TestLowLatencyPlaceholder:
         safe_pet_window._show_bubble("queued message")
         assert len(safe_pet_window._bubble_queue) > 0
 
+    def test_show_bubble_queues_without_interrupting_current_reply(self, safe_pet_window):
+        """Busy bubble: queue only — do not overwrite it or show the new text twice."""
+        safe_pet_window._bubble_timer_ms = 5000
+        safe_pet_window._bubble_text = "current reply"
+        safe_pet_window._typewriter_buffer = "current reply"
+        safe_pet_window._show_bubble("next reply")
+        assert [t for t, _ in safe_pet_window._bubble_queue] == ["next reply"]
+        assert safe_pet_window._typewriter_buffer == "current reply"
+        assert safe_pet_window._bubble_text == "current reply"
+
+    def test_show_bubble_queues_while_typewriter_active(self, safe_pet_window):
+        """Mid-typewriter the display timer is 0, but the bubble is still busy."""
+        safe_pet_window._start_typewriter("current reply")
+        safe_pet_window._show_bubble("second reply")
+        assert [t for t, _ in safe_pet_window._bubble_queue] == ["second reply"]
+        assert safe_pet_window._typewriter_buffer == "current reply"
+
+    def test_show_bubble_preempts_placeholder_without_duplicate(self, safe_pet_window):
+        """The 60s '...' placeholder must be replaced by the real reply, not queued behind."""
+        safe_pet_window._bubble_text = "..."
+        safe_pet_window._bubble_timer_ms = 60000
+        safe_pet_window._show_bubble("real reply")
+        assert safe_pet_window._bubble_queue == []
+        assert safe_pet_window._typewriter_buffer == "real reply"
+
+    def test_show_bubble_preempts_streaming_sentinel_without_duplicate(self, safe_pet_window):
+        """Streaming sets a 999999ms sentinel timer; the final reply replaces the partial."""
+        safe_pet_window._bubble_text = "partial"
+        safe_pet_window._bubble_timer_ms = 999999
+        safe_pet_window._show_bubble("final reply")
+        assert safe_pet_window._bubble_queue == []
+        assert safe_pet_window._typewriter_buffer == "final reply"
+
 
 # ── 6. Typewriter Reveal Speed ────────────────────────────────────────────
 

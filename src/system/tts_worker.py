@@ -113,6 +113,11 @@ class TTSWorker(QThread):
         self.clear()
         if self.isRunning():
             self.wait(2000)
+        # Never close a loop the worker thread may still be running
+        # (run_until_complete) — that raises and aborts shutdown.
+        if self.isRunning() or self._loop.is_running():
+            logger.warning("TTS loop left open: worker still running after stop wait")
+            return
         if not self._loop.is_closed():
             self._loop.close()
 
@@ -191,9 +196,10 @@ class TTSWorker(QThread):
             orig_rate = audio.frame_rate
             new_rate = int(orig_rate * self._pitch)
             shifted = audio._spawn(audio.raw_data, overrides={"frame_rate": new_rate})
-            shifted = shifted.set_frame_rate(orig_rate)
             shifted = shifted.high_pass_filter(120)
-            return shifted.raw_data, orig_rate, shifted.channels, shifted.sample_width
+            # Play back at the pitched rate — resetting to orig_rate here
+            # made the whole shift an identity no-op.
+            return shifted.raw_data, new_rate, shifted.channels, shifted.sample_width
         except Exception as e:
             logger.debug("pydub pitch shift failed: %s", e)
             if isinstance(audio_source, str):
@@ -236,40 +242,23 @@ class TTSWorker(QThread):
             return None
 
     def _apply_pitch_filter_wave(self, audio_path: str) -> tuple[bytes, int, int, int] | None:
-        """Fallback pitch shift using only stdlib wave module."""
+        """Fallback pitch shift using only stdlib wave module.
+
+        Returns the raw frames with the *pitched* playback rate; returning
+        the original rate (previous behavior) made the shift inaudible.
+        """
         if not audio_path.lower().endswith(".wav"):
             return None
-        tmp = None
         try:
-            fd, tmp = tempfile.mkstemp(suffix=".wav", prefix="daemon_tts_")
-            os.close(fd)
             with wave.open(audio_path, "rb") as w:
                 nch = w.getnchannels()
                 sw = w.getsampwidth()
                 orig_rate = w.getframerate()
                 frames = w.readframes(w.getnframes())
-
-            pitched_rate = int(orig_rate * self._pitch)
-
-            with wave.open(tmp, "wb") as w:
-                w.setnchannels(nch)
-                w.setsampwidth(sw)
-                w.setframerate(pitched_rate)
-                w.writeframes(frames)
-
-            with wave.open(tmp, "rb") as w:
-                raw = w.readframes(w.getnframes())
-
-            return raw, orig_rate, nch, sw
+            return frames, int(orig_rate * self._pitch), nch, sw
         except Exception as e:
             logger.warning("wave pitch shift failed: %s", e)
             return None
-        finally:
-            if tmp is not None:
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
 
     def _play_via_winsound(self, audio_path: str, _framerate: int) -> bool:
         """Play a WAV file via winsound (blocks worker thread, safe to delete after)."""

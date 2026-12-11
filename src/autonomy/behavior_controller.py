@@ -97,7 +97,6 @@ class BehaviorController:
         # Engagement tracking
         self._consecutive_silent = 0
         self._consecutive_engaged = 0
-        self._current_interval = BASE_INTERVAL_SEC
 
         # Boredom backoff
         self._last_context_snapshot: tuple | None = None
@@ -215,7 +214,6 @@ class BehaviorController:
         self._last_boredom_fsm_time = time.time()
         self._consecutive_silent = 0
         self._consecutive_engaged = 0
-        self._current_interval = BASE_INTERVAL_SEC
         self._affinity_silence_hours = 0.0
         self._modify_affinity(+1)
 
@@ -232,7 +230,6 @@ class BehaviorController:
         self._idle_backoff_seconds = 0.0
         self._consecutive_silent = 0
         self._consecutive_engaged = 0
-        self._current_interval = BASE_INTERVAL_SEC
 
     def on_output_displayed(self, engaged: bool) -> None:
         """Update engagement counters based on output reception."""
@@ -241,18 +238,12 @@ class BehaviorController:
             self._consecutive_silent = 0
             self._affinity_silence_hours = 0.0
             self._modify_affinity(+1)
-            if self._consecutive_engaged >= ENGAGED_THRESHOLD:
-                self._current_interval = BASE_INTERVAL_SEC
         else:
             self._consecutive_engaged = 0
             self._consecutive_silent += 1
-            if self._consecutive_silent >= SILENCE_THRESHOLD:
-                self._current_interval = min(
-                    self._current_interval * (
-                        BACKOFF_MULTIPLIER ** self._consecutive_silent
-                    ),
-                    MAX_BACKOFF_SEC,
-                )
+        # NOTE: the old _current_interval backoff was write-only (tick
+        # thresholds come from ACTIVE_CHAT_INTERVAL_SEC / chattiness) and
+        # compounded unboundedly per silent output. Deleted (TODO 19).
 
     # ── Public property access for PetWindow ─────────────────────────
 
@@ -275,10 +266,6 @@ class BehaviorController:
     @property
     def consecutive_engaged(self) -> int:
         return self._consecutive_engaged
-
-    @property
-    def current_interval(self) -> float:
-        return self._current_interval
 
     @property
     def idle_backoff_seconds(self) -> float:
@@ -329,8 +316,14 @@ class BehaviorController:
                     self._event_bus.emit_emotion_shifted(
                         old_emotion.name, self._current_emotion.name
                     )
+                    # System-driven only: apply computed emotion to the
+                    # animator here (the LLM must never set emotions).
+                    _animator = getattr(self, "_animator", None)
+                    if _animator is not None:
+                        _animator.set_emotion(self._current_emotion)
                 self._window_switch_count = 0
                 if self._current_emotion == Emotion.FEAR:
+                    self._fsm.transition_to(PetState.FALLING)
                     # Publish FSM action for FEAR → FALLING
                     from src.events import Event
                     self._event_bus.publish(

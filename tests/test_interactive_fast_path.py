@@ -48,6 +48,31 @@ def test_rag_fast_path_uses_local_only_and_confidence_threshold():
     assert result.source == "rag"
 
 
+def test_name_question_prefers_user_over_pet():
+    # TODO 24: stripped aliases made pet_name/user_name collide on {name}.
+    path = InteractiveFastPath(Memory({"pet_name": "Kenny", "user_name": "Rohan"}))
+    result = path.resolve("What is my name?")
+    assert result is not None
+    assert "Rohan" in result.item["dialogue"]
+    assert "Kenny" not in result.item["dialogue"]
+
+
+def test_pet_name_question_still_answers_pet():
+    path = InteractiveFastPath(Memory({"pet_name": "Kenny", "user_name": "Rohan"}))
+    result = path.resolve("What is the pet name?")
+    assert result is not None
+    assert "Kenny" in result.item["dialogue"]
+
+
+def test_cache_entry_stale_after_generation_bump():
+    memory = Memory({"user_name": "Ada"})
+    path = InteractiveFastPath(memory)
+    assert "Ada" in path.resolve("What is my name?").item["dialogue"]
+    memory.facts["user_name"] = "Grace"
+    path._generation += 1
+    assert "Grace" in path.resolve("What is my name?").item["dialogue"]
+
+
 def test_miss_preserves_provider_fallback():
     path = InteractiveFastPath(Memory({"name": "Ada"}))
     assert path.resolve("explain quantum tunneling") is None

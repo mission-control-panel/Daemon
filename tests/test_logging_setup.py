@@ -109,6 +109,24 @@ def test_cleanup_removes_old_logs(tmp_path):
     assert os.path.exists(new)
 
 
+def test_cleanup_removes_old_rotated_backups(tmp_path):
+    # TODO 18: RotatingFileHandler backups (.log.1 ...) never matched the
+    # old endswith(".log") cleanup, so logs/ grew forever.
+    from src.logging_setup import _cleanup_old_logs
+    import time
+
+    old_bak = os.path.join(str(tmp_path), "daemon_2020-01-01_00-00-00.log.1")
+    new_bak = os.path.join(str(tmp_path), "daemon_2026-06-08_00-00-00.log.2")
+    for p in (old_bak, new_bak):
+        with open(p, "w") as f:
+            f.write("x")
+    old_mtime = time.time() - 20 * 86400
+    os.utime(old_bak, (old_mtime, old_mtime))
+    _cleanup_old_logs(str(tmp_path), days=7)
+    assert not os.path.exists(old_bak)
+    assert os.path.exists(new_bak)
+
+
 def test_setup_logging_redacts_messages_without_breaking_plain_output(tmp_path):
     setup_logging(debug=True, log_dir=str(tmp_path))
     logging.getLogger("quality").warning("api_key=%s", "do-not-write")

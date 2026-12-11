@@ -4,6 +4,49 @@ from unittest.mock import patch, MagicMock
 import sys
 
 
+def test_value_pattern_id_is_10002():
+    """TODO 13: ValuePattern is 10002, not 10018 (LegacyIAccessible)."""
+    from src.system.screen_reader import _walk_for_text
+
+    seen = []
+
+    class _Pattern:
+        CurrentValue = "a sufficiently long value"
+
+    class _Element:
+        def GetCurrentPattern(self, pid):
+            seen.append(pid)
+            return _Pattern() if pid == 10002 else None
+
+    result = _walk_for_text(None, _Element())
+    assert result == "a sufficiently long value"
+    assert 10002 in seen
+    assert 10018 not in seen
+
+
+def test_prefetch_empty_does_not_cache():
+    from src.system.screen_reader import prefetch_uia, get_cached_uia, clear_uia_cache
+
+    clear_uia_cache()
+    with patch.object(sys, "platform", "win32"):
+        with patch("src.system.screen_reader.get_text_via_uia", return_value=""):
+            with patch("src.system.screen_reader.get_text_via_wm_gettext", return_value=""):
+                prefetch_uia()
+            assert get_cached_uia() is None
+
+
+def test_cache_keyed_by_foreground_window():
+    from src.system.screen_reader import prefetch_uia, get_cached_uia, clear_uia_cache
+
+    clear_uia_cache()
+    with patch.object(sys, "platform", "win32"):
+        with patch("src.system.screen_reader._foreground_key", return_value=(1, "Window A")):
+            with patch("src.system.screen_reader.get_text_via_uia", return_value="Text A"):
+                prefetch_uia()
+        with patch("src.system.screen_reader._foreground_key", return_value=(2, "Window B")):
+            assert get_cached_uia() is None
+
+
 def test_prefetch_stores_text():
     """Test that prefetch_uia stores text in cache."""
     from src.system.screen_reader import (

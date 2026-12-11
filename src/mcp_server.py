@@ -141,8 +141,6 @@ FEATURE_TOOL_MAP = {
     "uia_interact_element": "desktop_interaction",
     "vision_capture_screen": "desktop_interaction",
     "vision_click_coordinate": "desktop_interaction",
-    "lsp_get_diagnostics": "code_intelligence",
-    "lsp_get_symbol_info": "code_intelligence",
     "query_semantic_memory": "memory_sync",
 }
 class MCPServerThread(QThread):
@@ -174,17 +172,18 @@ class MCPServerThread(QThread):
         except ImportError:
             logger.debug("pythoncom not available, continuing without CoInitialize")
 
-        app = _create_fastmcp_app(self)
+        host, port = _resolve_bind()
+        app = _create_fastmcp_app(self, host=host, port=port)
         self._server = app
         import uvicorn
         # log_config=None: windowed exe has sys.stdout=None; uvicorn's default
         # dictConfig (ext://sys.stdout) raises ValueError there. Daemon owns logging.
         config = uvicorn.Config(
-            app.sse_app(), host="127.0.0.1", port=4097, log_level="error", log_config=None
+            app.sse_app(), host=host, port=port, log_level="error", log_config=None
         )
         self._uvicorn_server = uvicorn.Server(config)
         try:
-            logger.info("Starting FastMCP SSE server on port 4097")
+            logger.info("Starting FastMCP SSE server on %s:%d", host, port)
             self._uvicorn_server.run()
         except Exception as e:
             logger.error("FastMCP SSE server error: %s", e)
@@ -206,12 +205,60 @@ class MCPServerThread(QThread):
         self._stop_event = True
 
 
-def _create_fastmcp_app(server_thread):
+def _resolve_bind() -> tuple[str, int]:
+    """Configured MCP bind (host, port) with loopback defaults.
+
+    Previously both bind sites hardcoded 127.0.0.1:4097 while the client
+    and config honored mcp.host/mcp.port — changing the port in config
+    silently broke discovery (TODO 25).
+    """
+    from src.config import config_get
+    host = str(config_get("mcp.host") or "127.0.0.1")
+    try:
+        port = int(config_get("mcp.port") or 4097)
+    except (TypeError, ValueError):
+        port = 4097
+    return host, port
+
+
+def _create_fastmcp_app(server_thread, host: str = "127.0.0.1", port: int = 4097):
     """Create the FastMCP app with all tools registered."""
     with warnings.catch_warnings():
         if IncompleteFieldDefinitionWarning is not None:
             warnings.simplefilter("ignore", IncompleteFieldDefinitionWarning)
-        app = FastMCP("DaemonMCP", host="127.0.0.1", port=4097)
+        app = FastMCP("DaemonMCP", host=host, port=port)
+
+    # DNS-rebinding guard: a web page whose domain resolves to 127.0.0.1
+    # would otherwise reach these tools same-origin from the browser.
+    # Browsers always send Host; reject any non-loopback Host header.
+    _orig_sse_app = app.sse_app
+
+    def _guarded_sse_app():
+        inner = _orig_sse_app()
+
+        async def _host_guard(scope, receive, send):
+            if scope.get("type") == "http":
+                host = b""
+                for key, value in scope.get("headers", []):
+                    if key.lower() == b"host":
+                        host = value
+                        break
+                if host:
+                    name = host.decode("latin-1").strip().lower()
+                    if name.startswith("["):
+                        name = name[1:].split("]", 1)[0]
+                    else:
+                        name = name.split(":", 1)[0]
+                    if name not in {"127.0.0.1", "localhost", "::1", "testserver"}:
+                        await send({"type": "http.response.start", "status": 403,
+                                    "headers": [(b"content-type", b"text/plain")]})
+                        await send({"type": "http.response.body", "body": b"Forbidden host"})
+                        return
+            await inner(scope, receive, send)
+
+        return _host_guard
+
+    app.sse_app = _guarded_sse_app
 
     # Simple local observability: metrics/health on the same port as MCP.
     # (No external Prometheus/Grafana needed; metrics stay on loopback.)
@@ -431,16 +478,6 @@ def _create_fastmcp_app(server_thread):
             server_thread, x, y, click_type, smooth, duration
         )
 
-    @app.tool()
-    def lsp_get_diagnostics(path: str = None) -> dict:
-        """Return diagnostics collected from the configured language server."""
-        return _handle_lsp_get_diagnostics(server_thread, path)
-
-    @app.tool()
-    def lsp_get_symbol_info(path: str, line: int, column: int) -> dict:
-        """Return definitions and references for a source position."""
-        return _handle_lsp_get_symbol_info(server_thread, path, line, column)
-
     return app
 def _is_tool_allowed(server_thread, tool_name: str) -> tuple[bool, str]:
     """Check consent for *tool_name*. Returns (allowed, error_message).
@@ -576,7 +613,12 @@ def _handle_get_diary(server_thread, limit: int) -> dict:
         text = "Diary not available (no diary store configured)"
     else:
         entries = server_thread._diary_store.get_entries()
-        if not entries:
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            limit = 0
+        limit = max(0, min(limit, 200))
+        if not entries or limit == 0:
             text = "No diary entries."
         else:
             recent = entries[-limit:]
@@ -917,37 +959,6 @@ def _handle_vision_click_coordinate(
     return {"content": [{"type": "text", "text": json.dumps(result)}]}
 
 
-def _get_lsp_client(server_thread):
-    client = getattr(server_thread, "_lsp_client", None)
-    if client is None:
-        return None
-    if not client.running:
-        client.start()
-    return client
-
-
-def _handle_lsp_get_diagnostics(server_thread, path: str | None) -> dict:
-    allowed, err = _is_tool_allowed(server_thread, "lsp_get_diagnostics")
-    if not allowed:
-        return {"content": [{"type": "text", "text": err}]}
-    client = _get_lsp_client(server_thread)
-    if client is None:
-        return {"content": [{"type": "text", "text": json.dumps({"error": "LSP is not configured"})}]}
-    result = client.get_diagnostics(path)
-    return {"content": [{"type": "text", "text": json.dumps(result)}]}
-
-
-def _handle_lsp_get_symbol_info(server_thread, path: str, line: int, column: int) -> dict:
-    allowed, err = _is_tool_allowed(server_thread, "lsp_get_symbol_info")
-    if not allowed:
-        return {"content": [{"type": "text", "text": err}]}
-    client = _get_lsp_client(server_thread)
-    if client is None:
-        return {"content": [{"type": "text", "text": json.dumps({"error": "LSP is not configured"})}]}
-    result = client.symbol_info(path, line, column)
-    return {"content": [{"type": "text", "text": json.dumps(result)}]}
-
-
 # ── Tool call instrumentation ──────────────────────────────────────────────
 # Auto-wrap every MCP tool handler with entry debug logging so tool calls are
 # identifiable in the logs. Runs once at import, after all _handle_* definitions.
@@ -1141,6 +1152,7 @@ def _read_file(file_path: str, start_line: int, end_line: int) -> dict:
     total_lines = len(lines)
     start_idx = max(0, (start_line or 1) - 1)
     end_idx = min(total_lines, end_line) if end_line else min(total_lines, start_idx + MAX_READ_LINES)
+    end_idx = min(end_idx, start_idx + MAX_READ_LINES)
     selected = lines[start_idx:end_idx]
     content = "".join(selected)
     header = f"# {file_path} (lines {start_idx + 1}-{end_idx} of {total_lines})\n"
@@ -1155,17 +1167,16 @@ def _read_file(file_path: str, start_line: int, end_line: int) -> dict:
 
     return result
 def _search_codebase(server_thread, search_term: str) -> dict:
-    """Search for a symbol across Python files in src/ and tests/. Returns file paths and line numbers with line snippets."""
+    """Search for a literal string across Python files in src/ and tests/. Returns file paths and line numbers with line snippets."""
     if not search_term:
         return {"content": [{"type": "text", "text": json.dumps({"error": "search_term required"})}]}
     import re
 
     results = []
     search_dirs = [os.path.join(PROJECT_ROOT, "src"), os.path.join(PROJECT_ROOT, "tests")]
-    try:
-        pattern = re.compile(search_term)
-    except re.error as e:
-        return {"content": [{"type": "text", "text": f"ERROR: invalid regex: {e}"}]}
+    # Literal substring search: caller input is never compiled as a regex
+    # (a pattern like (a+)+$ could hang this thread via backtracking).
+    pattern = re.compile(re.escape(search_term))
     for search_dir in search_dirs:
         if not os.path.exists(search_dir):
             continue
@@ -1181,6 +1192,8 @@ def _search_codebase(server_thread, search_term: str) -> dict:
                         for i, line in enumerate(f, 1):
                             if pattern.search(line):
                                 results.append({"file": rel_path, "line": i, "snippet": line.strip()[:200]})
+                                if len(results) >= 200:
+                                    return {"content": [{"type": "text", "text": json.dumps(results, indent=2)}]}
                 except UnicodeDecodeError:
                     continue
     return {"content": [{"type": "text", "text": json.dumps(results, indent=2)}]}

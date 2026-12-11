@@ -19,7 +19,7 @@ def test_missing_feature_defaults_enabled():
     server._config = {}
     server._features = {}
 
-    assert _is_tool_allowed(server, "lsp_get_diagnostics") == (True, "")
+    assert _is_tool_allowed(server, "uia_get_window_tree") == (True, "")
 
 
 def test_gated_tool_denied_when_config_none():
@@ -27,7 +27,7 @@ def test_gated_tool_denied_when_config_none():
     server._config = None
     server._features = {}
 
-    allowed, message = _is_tool_allowed(server, "lsp_get_diagnostics")
+    allowed, message = _is_tool_allowed(server, "uia_get_window_tree")
     assert allowed is False
     assert "blocked" in message
 
@@ -47,4 +47,4 @@ def test_none_features_does_not_crash():
     server._config = {}
     server._features = None
 
-    assert _is_tool_allowed(server, "lsp_get_diagnostics") == (True, "")
+    assert _is_tool_allowed(server, "uia_get_window_tree") == (True, "")

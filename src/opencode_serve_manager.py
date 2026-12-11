@@ -278,6 +278,16 @@ def ensure_opencode_serve_running(
         session_set("opencode_server_password", _SERVE_PASSWORD)
         _rotate_spawn_log(spawn_log_path)
         log_file = open(spawn_log_path, "ab", buffering=0)
+        # Spawn from the app/bundle root so opencode discovers
+        # .opencode/opencode.json (daemon_fsm MCP) and skills even when a
+        # packaged exe is launched from a shortcut with a foreign cwd.
+        import sys
+        from pathlib import Path as _Path
+        _root = _Path(getattr(sys, "_MEIPASS", "")) if getattr(sys, "frozen", False) \
+            else _Path(__file__).parent.parent
+        _extra = {}
+        if (_root / ".opencode" / "opencode.json").exists():
+            _extra["cwd"] = str(_root)
         proc = popen(
             [bin_path, "serve", "--port", str(port), "--print-logs", "--log-level", "debug"],
             stdin=subprocess.DEVNULL,
@@ -287,6 +297,7 @@ def ensure_opencode_serve_running(
             creationflags=_CREATE_NO_WINDOW,
             close_fds=True,
             start_new_session=True,
+            **_extra,
         )
     except OSError as e:
         logger.debug("[serve] spawn failed: %s", e)

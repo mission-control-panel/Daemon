@@ -348,22 +348,37 @@ class TestTriggerPetAnimationConsent:
         # We'll accept whatever format is returned
 
 
-class TestSearchCodebaseRegexGuard:
-    def test_invalid_regex_returns_error_text_no_exception(self):
+class TestSearchCodebaseLiteral:
+    def test_regex_metachars_are_literal(self, tmp_path, monkeypatch):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "sample.py").write_text("literal (a+)+$ text\naaaa\n")
+        monkeypatch.setattr("src.mcp_server.PROJECT_ROOT", str(tmp_path))
         mock_thread = Mock(spec=MCPServerThread)
-        result = _handle_search_codebase(mock_thread, "[")
-        assert result["content"][0]["type"] == "text"
-        assert result["content"][0]["text"].startswith("ERROR: invalid regex:")
+        result = _handle_search_codebase(mock_thread, "(a+)+$")
+        payload = json.loads(result["content"][0]["text"])
+        assert len(payload) == 1
+        assert payload[0]["line"] == 1
 
-    def test_valid_regex_still_finds_matches(self, tmp_path, monkeypatch):
+    def test_literal_still_finds_matches(self, tmp_path, monkeypatch):
         src = tmp_path / "src"
         src.mkdir()
         (src / "sample.py").write_text("x = needle_value\n")
         monkeypatch.setattr("src.mcp_server.PROJECT_ROOT", str(tmp_path))
         mock_thread = Mock(spec=MCPServerThread)
-        result = _handle_search_codebase(mock_thread, "needle_.+")
+        result = _handle_search_codebase(mock_thread, "needle_")
         payload = json.loads(result["content"][0]["text"])
         assert payload and payload[0]["file"].endswith("sample.py")
+
+    def test_results_capped(self, tmp_path, monkeypatch):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "many.py").write_text("needle\n" * 500)
+        monkeypatch.setattr("src.mcp_server.PROJECT_ROOT", str(tmp_path))
+        mock_thread = Mock(spec=MCPServerThread)
+        result = _handle_search_codebase(mock_thread, "needle")
+        payload = json.loads(result["content"][0]["text"])
+        assert len(payload) <= 200
 
 
 class TestBlackmailCapturePrune:
@@ -435,3 +450,10 @@ class TestReadFileCacheStatKey:
         assert "line one" in first and "line two" not in first
         assert "line two" in second and "line one" not in second
         assert len(ms._FILE_CACHE) == 2
+
+    def test_read_file_end_line_capped_at_500(self, tmp_path, monkeypatch):
+        self._setup(tmp_path, monkeypatch)
+        (tmp_path / "big.txt").write_text("".join(f"line {i}\n" for i in range(900)), encoding="utf-8")
+        text = self._text(_handle_read_file(None, "big.txt", 1, 99999))
+        assert text.count("\n") <= 502
+        assert "line 899" not in text

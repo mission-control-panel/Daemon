@@ -113,8 +113,12 @@ def apply_brain_update(update: dict, schema: dict | None = None) -> dict:
             if not isinstance(value, list):
                 skipped += 1
                 continue
-            value = list(dict.fromkeys(value))
-            applied[corrected_key] = value
+            try:
+                value = list(dict.fromkeys(value))
+            except TypeError:
+                pass  # unhashable items: keep raw list, capped below
+            # Cap stored size: one LLM reply must not bloat the brain file.
+            applied[corrected_key] = [str(v)[:200] for v in value][:20]
 
         elif t in ("dict", "map"):
             if not isinstance(value, dict):
@@ -123,13 +127,13 @@ def apply_brain_update(update: dict, schema: dict | None = None) -> dict:
             applied[corrected_key] = value
 
         elif t == "int":
-            if not isinstance(value, int):
+            if isinstance(value, bool) or not isinstance(value, int):
                 skipped += 1
                 continue
             applied[corrected_key] = value
 
         elif t == "float":
-            if not isinstance(value, (int, float)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
                 skipped += 1
                 continue
             applied[corrected_key] = float(value)
@@ -144,7 +148,7 @@ def apply_brain_update(update: dict, schema: dict | None = None) -> dict:
             if not isinstance(value, str):
                 skipped += 1
                 continue
-            applied[corrected_key] = value
+            applied[corrected_key] = value[:1500]
 
     logger.debug("Brain update processed: received=%d applied=%d skipped=%d",
                  len(update), len(applied), skipped)

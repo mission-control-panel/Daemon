@@ -99,3 +99,10 @@ class TestSettingsDialog:
         dialog._feature_checkboxes["feature_code_intelligence"].setChecked(False)
         assert dialog.get_values()["feature_code_intelligence"] is False
         assert dialog._tabs.tabText(3) == "Capabilities"
+
+    def test_voice_combo_usable_before_sapi_load(self, app):
+        # TODO 26: SAPI voices load in background; combo must be usable
+        # (Edge voice present) immediately at construction.
+        dialog = SettingsDialog()
+        assert dialog._voice_combo.currentData() == "en-US-GuyNeural"
+        assert dialog.get_values()["tts_voice_id"] == "en-US-GuyNeural"

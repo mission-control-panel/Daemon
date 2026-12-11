@@ -171,6 +171,9 @@ class ThoughtPool(QObject):
                 "action": item.get("action", "idle"),
                 "target_x": item.get("target_x"),
                 "priority": item.get("priority", 3),
+                # Preserve so draw_by_type stale-context expiry can fire.
+                "context_hash": item.get("context_hash"),
+                "thought": item.get("thought", ""),
                 "_created_at": now_ts,
             })
         self._items.extend(tagged)

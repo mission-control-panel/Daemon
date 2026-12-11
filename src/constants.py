@@ -63,13 +63,11 @@ STRUCTURED_SCHEMA = {'type': 'array', 'items': {'type': 'object',
     'properties': {'type': {'type': 'string', 'enum': ['typing_reaction',
     'observation', 'intel_roast', 'idle_thought', 'code_assist']}, 'thought': {'type':
     'string', 'maxLength': 200}, 'dialogue': {'type': 'string', 'maxLength':
-    150}, 'action': {'type': 'string'}, 'visual_state': {'type': 'string',
-    'enum': ['mirth', 'anger', 'fear', 'disgust', 'pathos', 'devotion',
-    'heroism', 'wonder', 'tranquility']}, 'priority': {'type': 'integer', 'minimum': 1,
+    150}, 'action': {'type': 'string'}, 'priority': {'type': 'integer', 'minimum': 1,
     'maximum': 5}, 'context_hash': {'type': 'string'}, 'brain_update': {'type': 'object',
     'description': 'Optional dict to update user memory facts.',
     'additionalProperties': {'type': 'array', 'items': {'type': 'string'}}}
-    }, 'anyOf': [{'required': ['action']}, {'required': ['visual_state']}],
+    }, 'required': ['action'],
     'required': ['thought', 'dialogue', 'type'], 'additionalProperties':
     False}, 'minItems': 1, 'maxItems': 5}
 

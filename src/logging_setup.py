@@ -15,7 +15,10 @@ _DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 def _cleanup_old_logs(log_dir: str, days: int = 7) -> None:
     cutoff = time.time() - days * 86400
     for fname in os.listdir(log_dir):
-        if fname.startswith("daemon_") and fname.endswith(".log"):
+        # Also match rotated backups (daemon_*.log.1, .log.2, ...): they
+        # never satisfied endswith(".log"), so each boot's ~60MB of
+        # backups accumulated forever despite this cleanup.
+        if fname.startswith("daemon_") and ".log" in fname:
             fpath = os.path.join(log_dir, fname)
             try:
                 if os.path.getmtime(fpath) < cutoff:

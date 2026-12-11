@@ -36,8 +36,10 @@ class OllamaManager(QObject):
         self._retries = 0
         self._warming = False
         self._ready = False
+        self._stopping = False
 
     def start(self) -> None:
+        self._stopping = False
         self.status_changed.emit("starting")
         if self._is_ollama_running():
             logger.info("Ollama already running on %s", self._ollama_url)
@@ -53,6 +55,7 @@ class OllamaManager(QObject):
         self._spawn_serve(ollama_path)
 
     def stop(self) -> None:
+        self._stopping = True
         self._stop_health_timer()
         self._unload_model()
         if (self._owns_process and self._process
@@ -115,6 +118,7 @@ class OllamaManager(QObject):
         if self._ready:
             return
         self._ready = True
+        self._retries = 0  # TODO 11: only a proven-ready serve resets the cap
         self.status_changed.emit("ready")
         self.ready.emit()
 
@@ -174,6 +178,17 @@ class OllamaManager(QObject):
         threading.Thread(target=_run, daemon=True).start()
 
     def _spawn_serve(self, ollama_path: str) -> None:
+        # TODO 11: stop a prior spawn's process/timer before replacing them,
+        # else orphans accumulate and stale finished signals double-retry.
+        if self._process and self._process.state() != QProcess.ProcessState.NotRunning:
+            try:
+                self._process.finished.disconnect()
+            except TypeError:
+                pass
+            self._process.terminate()
+            if not self._process.waitForFinished(2000):
+                self._process.kill()
+                self._process.waitForFinished(2000)
         self._process = QProcess(self)
         self._owns_process = True
         self._process.setProgram(ollama_path)
@@ -185,7 +200,9 @@ class OllamaManager(QObject):
         self._start_health_check()
 
     def _start_health_check(self) -> None:
-        self._retries = 0
+        # TODO 11: never reset _retries here (defeated the <3 respawn cap);
+        # stop any prior timer instead of leaking it.
+        self._stop_health_timer()
         self._health_timer = QTimer(self)
         self._health_timer.timeout.connect(self._check_health)
         self._health_timer.start(OLLAMA_RETRY_INTERVAL_MS)
@@ -208,6 +225,8 @@ class OllamaManager(QObject):
             self.status_changed.emit("error")
 
     def _on_process_finished(self, exit_code: int, exit_status) -> None:
+        if self._stopping:
+            return
         logger.warning("ollama serve exited with code %d", exit_code)
         self._ready = False
         self.status_changed.emit("stopped")

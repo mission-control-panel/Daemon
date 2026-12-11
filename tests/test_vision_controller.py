@@ -36,7 +36,9 @@ def test_capture_region_is_clamped_to_virtual_screen(monkeypatch):
     assert seen["all_screens"] is True
 
 
-def test_click_coordinate_clamps_and_supports_double_click():
+def test_click_coordinate_rejects_out_of_bounds_without_clicking():
+    # TODO 21: hallucinated coordinates must not silently clamp to a
+    # corner control and report success.
     positions = []
     clicks = []
     controller = VisionController(
@@ -49,15 +51,43 @@ def test_click_coordinate_clamps_and_supports_double_click():
 
     result = controller.click_coordinate(999, -1, "double", smooth=False)
 
+    assert result["success"] is False
+    assert "outside" in result["error"]
+    assert positions == []
+    assert clicks == []
+
+
+def test_click_coordinate_supports_double_click_in_bounds():
+    positions = []
+    clicks = []
+    controller = VisionController(
+        screen_bounds_provider=lambda: (10, 20, 110, 120),
+        cursor_position_provider=lambda: (50, 60),
+        cursor_provider=lambda x, y: positions.append((x, y)),
+        click_provider=lambda click: clicks.append(click),
+        sleep_provider=lambda _: None,
+    )
+
+    result = controller.click_coordinate(109, 119, "double", smooth=False)
+
     assert result == {
         "success": True,
         "error": None,
         "x": 109,
-        "y": 20,
+        "y": 119,
         "click_type": "double",
     }
-    assert positions == [(109, 20)]
+    assert positions == [(109, 119)]
     assert clicks == ["left", "left"]
+
+
+def test_fully_outside_and_inverted_regions_rejected():
+    controller = VisionController(screen_bounds_provider=lambda: (0, 0, 100, 100))
+
+    with pytest.raises(ValueError, match="outside"):
+        controller.capture_screen(region=(500, 500, 600, 600), add_grid=False)
+    with pytest.raises(ValueError, match="inverted|outside"):
+        controller.capture_screen(region=(80, 80, 20, 20), add_grid=False)
 
 
 def test_smooth_click_interpolates_from_current_cursor():

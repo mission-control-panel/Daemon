@@ -182,6 +182,29 @@ def test_validate_config_requires_runtime_llm_credential():
         validate_config(cfg)
 
 
+def test_save_config_with_cleared_secret_deletes_credential(tmp_path, monkeypatch):
+    # TODO 26: clearing the API key in Settings stored nothing, and the
+    # old Credential Manager copy resurrected it on the next boot.
+    import copy as _copy
+    import src.config as cfgmod
+
+    deleted = []
+    stored = []
+    monkeypatch.setattr(cfgmod, "_credential_manager_value", lambda target: "stored-runtime-key")
+    monkeypatch.setattr(cfgmod, "_delete_credential", lambda target: deleted.append(target))
+    monkeypatch.setattr(cfgmod, "_store_credential", lambda target, value: stored.append((target, value)))
+    cfg_path = tmp_path / "daemon_config.json"
+    monkeypatch.setattr(cfgmod, "CONFIG_PATH", cfg_path)
+    saved_runtime = _copy.deepcopy(cfgmod._RUNTIME_CONFIG)
+    try:
+        cfgmod.save_config({"llm": {"api_key": "", "model_id": "m"}}, path=cfg_path)
+    finally:
+        cfgmod._RUNTIME_CONFIG.clear()
+        cfgmod._RUNTIME_CONFIG.update(saved_runtime)
+    assert "Daemon/OpenCodeApiKey" in deleted
+    assert stored == []
+
+
 def test_secret_lookup_falls_back_to_credential_manager(monkeypatch):
     monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
     monkeypatch.setattr("src.config._credential_manager_value", lambda target: "stored-runtime-key")
