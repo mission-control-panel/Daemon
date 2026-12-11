@@ -570,6 +570,11 @@ def unflatten_config(flat: dict) -> dict:
 
 _RUNTIME_CONFIG: dict = {}
 
+# Serializes config_get/config_set/save_config. RLock (was a plain Lock):
+# config_get now takes it too, and a caller already holding it on the same
+# thread (e.g. nested save via a callback) must not self-deadlock.
+_SAVE_LOCK = threading.RLock()
+
 
 def _init_runtime_config() -> None:
     """Load config into the runtime cache once at module import."""
@@ -590,12 +595,16 @@ def config_get(key_path: str, default=None):
         config_get("missing.key", default=3)  # returns 3
     """
     parts = key_path.split(".")
-    node = _RUNTIME_CONFIG
-    for part in parts:
-        if not isinstance(node, dict) or part not in node:
-            return default
-        node = node[part]
-    return node
+    # Hold the save lock for the whole traversal: save_config rebuilds
+    # _RUNTIME_CONFIG under the same lock, so a reader can never observe
+    # the momentarily-empty/partial dict mid-rebuild.
+    with _SAVE_LOCK:
+        node = _RUNTIME_CONFIG
+        for part in parts:
+            if not isinstance(node, dict) or part not in node:
+                return default
+            node = node[part]
+        return node
 
 
 def config_set(key_path: str, value) -> None:
@@ -605,9 +614,9 @@ def config_set(key_path: str, value) -> None:
     callers never block on I/O.
     """
     parts = key_path.split(".")
-    # Mutate under the save lock: save_config snapshots/clears/rebuilds
+    # Mutate under the save lock: save_config snapshots/rebuilds
     # _RUNTIME_CONFIG under the same lock, so an unlocked mutation here could
-    # be lost (or snapshot mid-clear) by a concurrent async save.
+    # be lost (or snapshot mid-rebuild) by a concurrent async save.
     with _SAVE_LOCK:
         node = _RUNTIME_CONFIG
         for part in parts[:-1]:
@@ -646,16 +655,14 @@ def session_get(key: str, default=None):
     return _SESSION.get(key, default)
 
 
-_SAVE_LOCK = threading.Lock()
-
-
 def save_config(cfg: dict, path=None) -> None:
     """Write *cfg* to the JSON config file, creating parent dirs on demand.
 
     Serialized + snapshot-first: config_set saves run on background threads
-    and _RUNTIME_CONFIG is cleared/rebuilt at the end of each save; without
+    and _RUNTIME_CONFIG is rebuilt at the end of each save; without
     the lock a concurrent save could deep-copy the momentarily-empty runtime
-    dict and truncate the file to a single section.
+    dict and truncate the file to a single section. config_get takes the
+    same (RLock) lock, so readers never observe the rebuild either.
     """
     save_path = path or CONFIG_PATH
     with _SAVE_LOCK:
@@ -673,8 +680,14 @@ def save_config(cfg: dict, path=None) -> None:
                 json.dump(disk_cfg, f, indent=2, ensure_ascii=False)
             os.replace(tmp_path, save_path)
             if save_path == CONFIG_PATH:
-                _RUNTIME_CONFIG.clear()
-                _RUNTIME_CONFIG.update(copy.deepcopy(snapshot))
+                # Reconcile in place (delete vanished keys + update) rather
+                # than clear()+update(): the dict identity is preserved and
+                # even an unlocked direct reader never sees an empty config.
+                fresh = copy.deepcopy(snapshot)
+                for key in list(_RUNTIME_CONFIG):
+                    if key not in fresh:
+                        del _RUNTIME_CONFIG[key]
+                _RUNTIME_CONFIG.update(fresh)
         except Exception as e:
             logger.error("Failed to save config: %s", e)
             raise

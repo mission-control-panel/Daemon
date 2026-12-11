@@ -28,6 +28,41 @@ class History(StorageBackend):
     def _entries(self, value):
         self._brain.history = value
 
+    def _append_capped(self, entry: dict) -> tuple[bool, int]:
+        """Append + cap under the shared brain lock (caller-visible warn flag).
+
+        Returns (warned_now, size_before_append). Lock order: brain.lock is
+        the outermost/cross-store lock everywhere (see Memory); save and
+        coalescer dispatch always run after it is released, and brain.save()
+        re-acquires the same RLock safely if called while held.
+        """
+        with self._brain.lock:
+            warned = False
+            size = len(self._entries)
+            if not self._warned_full and size >= int(HISTORY_MAX_ENTRIES * 0.9):
+                self._warned_full = True
+                warned = True
+            self._entries.append(entry)
+            while len(self._entries) > HISTORY_MAX_ENTRIES:
+                self._entries.pop(0)
+            return warned, size
+
+    def _dispatch_save(self, coalescer: "WriteCoalescer | None" = None) -> None:
+        # Called with no locks held: coalescer/save are external callbacks.
+        effective = coalescer if coalescer is not None else self._coalescer
+        if effective is not None:
+            effective.mark_dirty("history")
+        else:
+            self._save()
+
+    @staticmethod
+    def _copy(entry):
+        return dict(entry) if isinstance(entry, dict) else entry
+
+    def _snapshot(self) -> list:
+        with self._brain.lock:
+            return [self._copy(e) for e in self._entries]
+
     def add_entry(
         self,
         user_input: str,
@@ -41,34 +76,30 @@ class History(StorageBackend):
             "daemon_response": daemon_response or "",
             "action": action or "idle",
         }
-        if not self._warned_full and len(self._entries) >= int(HISTORY_MAX_ENTRIES * 0.9):
-            self._warned_full = True
+        warned, size = self._append_capped(entry)
+        if warned:
             logger.warning("History at %.0f%% capacity (%d/%d)",
-                          len(self._entries) / HISTORY_MAX_ENTRIES * 100,
-                          len(self._entries), HISTORY_MAX_ENTRIES)
-        self._entries.append(entry)
-        while len(self._entries) > HISTORY_MAX_ENTRIES:
-            self._entries.pop(0)
-        effective = coalescer if coalescer is not None else self._coalescer
-        if effective is not None:
-            effective.mark_dirty("history")
-        else:
-            self._save()
+                          size / HISTORY_MAX_ENTRIES * 100,
+                          size, HISTORY_MAX_ENTRIES)
+        self._dispatch_save(coalescer)
 
     def get_recent(self, n: int = 5) -> list[dict]:
         if n <= 0:
             return []
-        return list(self._entries[-n:])
+        with self._brain.lock:
+            return [self._copy(e) for e in self._entries[-n:]]
 
     def get_all(self) -> list[dict]:
-        return list(self._entries)
+        return self._snapshot()
 
     def clear(self) -> None:
-        self._entries = []
+        with self._brain.lock:
+            self._entries = []
         self._save()
 
     def get_context_block(self, n: int | None = None) -> str:
-        recent = self.get_recent(n) if n is not None else self._entries
+        # Snapshot under the lock; build the string unlocked.
+        recent = self.get_recent(n) if n is not None else self.get_all()
         if not recent:
             return ""
         lines = ["## Recent conversations:"]
@@ -87,7 +118,8 @@ class History(StorageBackend):
         return self._brain.save()
 
     def _load(self) -> None:
-        self._brain._load()
+        with self._brain.lock:
+            self._brain._load()
 
     @property
     def _turns(self):
@@ -102,46 +134,43 @@ class History(StorageBackend):
             "daemon_response": content if role != "user" else "",
             "action": "idle",
         }
-        if not self._warned_full and len(self._turns) >= int(HISTORY_MAX_ENTRIES * 0.9):
-            self._warned_full = True
+        warned, size = self._append_capped(entry)
+        if warned:
             logger.warning("History at %.0f%% capacity (%d/%d)",
-                          len(self._turns) / HISTORY_MAX_ENTRIES * 100,
-                          len(self._turns), HISTORY_MAX_ENTRIES)
-        self._turns.append(entry)
-        while len(self._turns) > HISTORY_MAX_ENTRIES:
-            self._turns.pop(0)
+                          size / HISTORY_MAX_ENTRIES * 100,
+                          size, HISTORY_MAX_ENTRIES)
         self._dirty = True
-        effective = self._coalescer
-        if effective is not None:
-            effective.mark_dirty("history")
-        else:
-            self._save()
+        self._dispatch_save()
 
     def get(self, key: str) -> dict | None:
         try:
             idx = int(key)
-            return self._turns[idx]
-        except (IndexError, ValueError):
+        except (TypeError, ValueError):
             return None
+        with self._brain.lock:
+            try:
+                return self._copy(self._turns[idx])
+            except IndexError:
+                return None
 
     def set(self, key: str, value) -> bool:
         if isinstance(value, dict):
-            self._turns.append(value)
-            while len(self._turns) > HISTORY_MAX_ENTRIES:
-                self._turns.pop(0)
-            self._dirty = True
-            effective = self._coalescer
-            if effective is not None:
-                effective.mark_dirty("history")
-            else:
-                self._save()
+            with self._brain.lock:
+                self._turns.append(value)
+                while len(self._turns) > HISTORY_MAX_ENTRIES:
+                    self._turns.pop(0)
+                self._dirty = True
+            self._dispatch_save()
         else:
             self.add(role="user", content=str(value))
         return True
 
     def query(self, filter_fn=None, limit: int = 50) -> list[dict]:
+        # Snapshot under the lock; filter_fn is an arbitrary callback and
+        # runs unlocked on the snapshot.
+        turns = self._snapshot()
         entries = []
-        for i, t in enumerate(self._turns):
+        for i, t in enumerate(turns):
             role = t.get('role', '')
             content = t.get('content', '')
             if not role and not content:
@@ -160,7 +189,10 @@ class History(StorageBackend):
         return entries[-limit:] if limit > 0 else []
 
     def all_entries(self) -> list[dict]:
-        return self.query(limit=len(self._turns))
+        with self._brain.lock:
+            n = len(self._turns)
+        return self.query(limit=n)
 
     def count(self) -> int:
-        return len(self._turns)
+        with self._brain.lock:
+            return len(self._turns)

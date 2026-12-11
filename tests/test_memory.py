@@ -234,6 +234,54 @@ class TestMemoryEdgeCases:
         assert lines[2] == "- color: blue"
 
 
+def test_get_all_snapshot_during_concurrent_remember(tmp_path):
+    import threading
+    from unittest.mock import MagicMock
+    from src.memory import Memory
+    mem = Memory(path=str(tmp_path / "mem.json"), coalescer=MagicMock())
+    keys = [f"k{i}" for i in range(10)]
+    stop = threading.Event()
+    violations = []
+    errors = []
+
+    def writer(t):
+        try:
+            for i in range(25):
+                k = keys[i % len(keys)]
+                mem.remember(k, f"val-{k}-{t}-{i}")
+        except Exception as e:  # pragma: no cover - failure path
+            errors.append(e)
+
+    def reader():
+        try:
+            while not stop.is_set():
+                snap = mem.get_all()
+                for k, v in snap.items():
+                    if k not in keys or not v.startswith(f"val-{k}-"):
+                        violations.append((k, v))
+                block = mem.get_context_block()
+                if block and "Daemon remembers" not in block:
+                    violations.append(("block", block[:80]))
+        except Exception as e:  # pragma: no cover - failure path
+            errors.append(e)
+
+    readers = [threading.Thread(target=reader) for _ in range(2)]
+    writers = [threading.Thread(target=writer, args=(t,)) for t in range(4)]
+    for t in readers:
+        t.start()
+    for t in writers:
+        t.start()
+    for t in writers:
+        t.join(timeout=30)
+    stop.set()
+    for t in readers:
+        t.join(timeout=30)
+
+    assert not errors
+    assert violations == []
+    assert set(mem.get_all()) == set(keys)
+
+
 def test_memory_storage_backend_interface(tmp_path):
     from src.memory import Memory
     from src.storage_backend import StorageBackend

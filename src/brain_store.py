@@ -9,15 +9,26 @@ logger = logging.getLogger(__name__)
 
 class BrainStore:
     _instances = {}
-    
+    _instances_lock = threading.Lock()
+
+    @staticmethod
+    def _canonical(path):
+        """Resolved absolute path for `path` (non-normcased, for file I/O)."""
+        return str(Path(os.fspath(path)).resolve())
+
     @classmethod
     def get_instance(cls, path: str = None):
         if path is None:
             from src.constants import BRAIN_PATH, pet_id
             path = BRAIN_PATH.format(pet_id=pet_id) if "{pet_id}" in BRAIN_PATH else BRAIN_PATH
-        if path not in cls._instances:
-            cls._instances[path] = cls(path)
-        return cls._instances[path]
+        canonical = cls._canonical(path)
+        key = os.path.normcase(canonical)
+        with cls._instances_lock:
+            inst = cls._instances.get(key)
+            if inst is None:
+                inst = cls(canonical)
+                cls._instances[key] = inst
+            return inst
 
     def __init__(self, path: str):
         self._path = path

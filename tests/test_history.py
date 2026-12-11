@@ -281,6 +281,35 @@ def test_history_storage_backend_interface(tmp_path):
     assert len(hist.all_entries()) == 2
 
 
+def test_threaded_add_entry_loses_nothing(tmp_path):
+    import threading
+    from unittest.mock import MagicMock
+    from src.history import History
+    h = History(path=str(tmp_path / "hist.json"), coalescer=MagicMock())
+    barrier = threading.Barrier(4)
+    errors = []
+
+    def work(t):
+        try:
+            barrier.wait(timeout=10)
+            for i in range(25):
+                h.add_entry(f"user{t}-{i}", f"resp{t}-{i}", "idle")
+        except Exception as e:  # pragma: no cover - failure path
+            errors.append(e)
+
+    threads = [threading.Thread(target=work, args=(t,)) for t in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors
+    assert h.count() == 100
+    assert {e["user_input"] for e in h.get_all()} == {
+        f"user{t}-{i}" for t in range(4) for i in range(25)
+    }
+
+
 def test_history_cap_enforced(tmp_path):
     """add_entry must not allow more than HISTORY_MAX_ENTRIES items."""
     from unittest.mock import MagicMock

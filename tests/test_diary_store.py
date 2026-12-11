@@ -172,6 +172,34 @@ class TestDiaryStoreMigration:
         assert result["entries"][0]["content"] == "legacy bak"
 
 
+def test_threaded_add_diary_entry_loses_nothing(tmp_path):
+    import hashlib
+    import threading
+    from src.diary_store import DiaryStore
+    store = DiaryStore(str(tmp_path / "diary.json"))
+    barrier = threading.Barrier(4)
+    errors = []
+
+    def work(t):
+        try:
+            barrier.wait(timeout=10)
+            for i in range(25):
+                # Hash contents: maximally dissimilar, so dedup never fires.
+                content = hashlib.sha256(f"thread{t}-entry{i}".encode()).hexdigest()
+                assert store.add_diary_entry(content)
+        except Exception as e:  # pragma: no cover - failure path
+            errors.append(e)
+
+    threads = [threading.Thread(target=work, args=(t,)) for t in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors
+    assert store.count() == 100
+
+
 def test_diary_store_storage_backend_interface(tmp_path):
     from src.diary_store import DiaryStore
     from src.storage_backend import StorageBackend

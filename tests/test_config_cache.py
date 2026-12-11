@@ -78,6 +78,53 @@ def test_config_set_does_not_block():
     assert elapsed < 0.1, "config_set must not block on disk write"
 
 
+def test_config_get_during_concurrent_save_rebuild_never_missing(tmp_path):
+    """Reader must never observe the clear()+update() gap in save_config."""
+    cfg_path = tmp_path / "daemon_config.json"
+    # Wide dict: the rebuild's deepcopy widens the old clear() gap enough
+    # that an unlocked reader would reliably see an empty config.
+    runtime = {"pet": {"chattiness": 7}, "behavior": {"dnd_enabled": False}}
+    for i in range(50):
+        runtime[f"section{i}"] = {"key": "x" * 200, "n": i}
+    config_module._RUNTIME_CONFIG = runtime
+
+    stop = threading.Event()
+    violations = []
+    errors = []
+
+    def reader():
+        try:
+            while not stop.is_set():
+                v = config_module.config_get("pet.chattiness", default="MISSING")
+                if v != 7:
+                    violations.append(v)
+        except Exception as e:  # pragma: no cover - failure path
+            errors.append(e)
+
+    def writer():
+        try:
+            for _ in range(30):
+                config_module.save_config(config_module._RUNTIME_CONFIG)
+        except Exception as e:  # pragma: no cover - failure path
+            errors.append(e)
+        finally:
+            stop.set()
+
+    with patch.object(config_module, "CONFIG_PATH", cfg_path):
+        readers = [threading.Thread(target=reader) for _ in range(2)]
+        w = threading.Thread(target=writer)
+        for t in readers:
+            t.start()
+        w.start()
+        w.join(timeout=60)
+        stop.set()
+        for t in readers:
+            t.join(timeout=30)
+
+    assert not errors
+    assert violations == []
+
+
 # ── Task 1.2: DND circuit breaker ─────────────────────────────────────────────
 
 def test_apm_worker_dnd_drops_tick():

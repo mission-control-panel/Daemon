@@ -140,6 +140,111 @@ def test_failed_bak_update_does_not_fail_save_or_destroy_bak(tmp_path):
     assert not list(tmp_path.glob("*.bak.tmp.*"))
 
 
+def test_get_instance_canonicalizes_path_spellings(tmp_path, monkeypatch):
+    from src.brain_store import BrainStore
+    BrainStore._instances.clear()
+    abs_path = str(tmp_path / "brain.json")
+    a = BrainStore.get_instance(abs_path)
+    # `./` spelling of the same absolute path.
+    b = BrainStore.get_instance(f"{tmp_path}/./brain.json")
+    assert b is a
+    # Relative spelling of the same file.
+    monkeypatch.chdir(tmp_path)
+    c = BrainStore.get_instance("brain.json")
+    d = BrainStore.get_instance("./brain.json")
+    assert c is a and d is a
+    assert len(BrainStore._instances) == 1
+
+
+def test_get_instance_concurrent_creation_single_instance(tmp_path):
+    from src.brain_store import BrainStore
+    BrainStore._instances.clear()
+    path = str(tmp_path / "brain.json")
+    spellings = [path, f"{tmp_path}/./brain.json"]
+    n = 8
+    barrier = threading.Barrier(n)
+    results = []
+    errors = []
+
+    def worker(i):
+        try:
+            barrier.wait(timeout=10)
+            results.append(BrainStore.get_instance(spellings[i % len(spellings)]))
+        except Exception as e:  # pragma: no cover - failure path
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors
+    assert len(results) == n
+    assert all(r is results[0] for r in results)
+    assert len(BrainStore._instances) == 1
+
+
+def test_cross_store_threaded_mutations_on_shared_brain(tmp_path):
+    """History+Memory+Diary on one brain (via different path spellings)
+    mutated from concurrent threads lose nothing and save consistently."""
+    import hashlib
+    from unittest.mock import MagicMock
+    from src.brain_store import BrainStore
+    from src.diary_store import DiaryStore
+    from src.history import History
+    from src.memory import Memory
+
+    BrainStore._instances.clear()
+    path = str(tmp_path / "brain.json")
+    coalescer = MagicMock()
+    hist = History(path=path, coalescer=coalescer)
+    mem = Memory(path=f"{tmp_path}/./brain.json", coalescer=coalescer)
+    diary = DiaryStore(path)
+    assert hist._brain is mem._brain is diary._brain
+
+    errors = []
+
+    def run(fn):
+        try:
+            fn()
+        except Exception as e:  # pragma: no cover - failure path
+            errors.append(e)
+
+    def hist_work(t):
+        for i in range(25):
+            hist.add_entry(f"u{t}-{i}", f"r{t}-{i}", "idle")
+
+    def mem_work(t):
+        for i in range(10):
+            mem.remember(f"k{t}-{i}", f"v{t}-{i}")
+
+    def diary_work(t):
+        for i in range(10):
+            content = hashlib.sha256(f"diary-{t}-{i}".encode()).hexdigest()
+            assert diary.add_diary_entry(content)
+
+    threads = (
+        [threading.Thread(target=run, args=(lambda t=t: hist_work(t),)) for t in range(2)]
+        + [threading.Thread(target=run, args=(lambda t=t: mem_work(t),)) for t in range(2)]
+        + [threading.Thread(target=run, args=(lambda t=t: diary_work(t),)) for t in range(2)]
+    )
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors
+    assert hist.count() == 50
+    assert mem.count() == 20
+    assert diary.count() == 20
+    assert mem._brain.save() is True
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert len(raw["history"]) == 50
+    assert len(raw["facts"]) == 20
+    assert len(raw["diary"]) == 20
+
+
 def test_corrupt_main_falls_back_to_bak(tmp_path):
     brain, path = _make_brain(tmp_path)
     brain.facts["rescue"] = "me"

@@ -13,6 +13,14 @@ if TYPE_CHECKING:
 _MAX_FACTS = 50
 
 class Memory(StorageBackend):
+    # Lock order (never reversed): BrainStore.lock is OUTER (the cross-store
+    # serializer shared with History/DiaryStore), Memory._lock is INNER.
+    # No path holds _lock while acquiring brain.lock: remember/forget run
+    # _save()/mark_dirty() only after both locks are released, and
+    # BrainStore.save() takes only brain.lock -- a coalescer flush therefore
+    # never nests _lock inside brain.lock in the opposite order either
+    # (flush calls one store at a time). Both locks are RLocks, so
+    # same-thread reentry (mutator -> save) cannot self-deadlock.
     def __init__(self, path: str | None = None,
                  coalescer: "WriteCoalescer | None" = None) -> None:
         self._brain = BrainStore.get_instance(path)
@@ -23,41 +31,49 @@ class Memory(StorageBackend):
     def _facts(self):
         return self._brain.facts
 
-    def remember(self, key: str, value: str, coalescer: "WriteCoalescer | None" = None) -> None:
-        with self._lock:
-            self._facts[key.strip()] = value.strip()
-            if len(self._facts) > _MAX_FACTS:
-                oldest = sorted(self._facts.keys())[: len(self._facts) - _MAX_FACTS]
-                for k in oldest:
-                    del self._facts[k]
+    def _dispatch_save(self, coalescer: "WriteCoalescer | None" = None) -> None:
+        # Called with no locks held: coalescer/save are external callbacks.
         effective = coalescer if coalescer is not None else self._coalescer
         if effective is not None:
             effective.mark_dirty("memory")
         else:
             self._save()
 
+    def remember(self, key: str, value: str, coalescer: "WriteCoalescer | None" = None) -> None:
+        with self._brain.lock:
+            with self._lock:
+                self._facts[key.strip()] = value.strip()
+                if len(self._facts) > _MAX_FACTS:
+                    oldest = sorted(self._facts.keys())[: len(self._facts) - _MAX_FACTS]
+                    for k in oldest:
+                        del self._facts[k]
+        self._dispatch_save(coalescer)
+
     def recall(self, key: str) -> str | None:
-        with self._lock:
-            return self._facts.get(key)
+        with self._brain.lock:
+            with self._lock:
+                return self._facts.get(key)
 
     def forget(self, key: str, coalescer: "WriteCoalescer | None" = None) -> bool:
-        with self._lock:
-            result = self._facts.pop(key, None) is not None
+        with self._brain.lock:
+            with self._lock:
+                result = self._facts.pop(key, None) is not None
         if result:
-            effective = coalescer if coalescer is not None else self._coalescer
-            if effective is not None:
-                effective.mark_dirty("memory")
-            else:
-                self._save()
+            self._dispatch_save(coalescer)
         return result
 
     def get_all(self) -> dict[str, str]:
-        return dict(self._facts)
+        with self._brain.lock:
+            with self._lock:
+                return dict(self._facts)
 
     def get_context_block(self, max_facts: int | None = None) -> str:
-        if not self._facts:
+        # Snapshot under the locks; build the string unlocked.
+        with self._brain.lock:
+            with self._lock:
+                items = list(self._facts.items())
+        if not items:
             return ""
-        items = list(self._facts.items())
         if max_facts is not None:
             if max_facts <= 0:
                 return ""
@@ -74,28 +90,36 @@ class Memory(StorageBackend):
         return self._brain.save()
 
     def _load(self) -> None:
-        self._brain._load()
+        with self._brain.lock:
+            with self._lock:
+                self._brain._load()
 
     def get(self, key: str):
-        with self._lock:
-            return self._facts.get(key)
+        with self._brain.lock:
+            with self._lock:
+                return self._facts.get(key)
 
     def set(self, key: str, value) -> bool:
         self.remember(key, value)
         return True
 
     def query(self, filter_fn=None, limit: int = 50) -> list[dict]:
-        with self._lock:
-            entries = []
-            for k, v in self._facts.items():
-                entry = {"id": k, "content": str(v), "timestamp": ""}
-                if filter_fn is None or filter_fn(entry):
-                    entries.append(entry)
-            return entries[:limit]
+        # Snapshot under the locks; filter_fn is an arbitrary callback and
+        # runs unlocked on the snapshot.
+        with self._brain.lock:
+            with self._lock:
+                items = list(self._facts.items())
+        entries = []
+        for k, v in items:
+            entry = {"id": k, "content": str(v), "timestamp": ""}
+            if filter_fn is None or filter_fn(entry):
+                entries.append(entry)
+        return entries[:limit]
 
     def all_entries(self) -> list[dict]:
         return self.query()
 
     def count(self) -> int:
-        with self._lock:
-            return len(self._facts)
+        with self._brain.lock:
+            with self._lock:
+                return len(self._facts)
