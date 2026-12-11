@@ -1,0 +1,64 @@
+# Daemon — machine-readable agent manifest.
+# Canonical commands for AI-agent driven dev / review / test / packaging.
+# Shell: Windows PowerShell. Python launcher is always `py`.
+
+project:
+  name: Daemon
+  repo: mission-control-panel/Daemon
+  default_branch: master
+  working_dir: C:\Users\ponna\Project\Daemon
+  python: py
+  entrypoint: daemon.py
+  instructions: AGENTS.md          # slim router, always loaded
+  deep_reference: docs/archive/AGENTS-full-2026-12-11.md
+  governance: docs/GITHUB_AGENT_GOVERNANCE.md
+  memory: memory/project-dev-memory.md
+  ledger: memory/project-dev-memory.md   # single canonical ledger; docs/PROGRESS_LEDGER.md is a stub
+  generated_tables: docs/generated/agent-tables.md
+  handoff_template: .agent/handoff-template.yaml
+
+ports:
+  opencode_serve: 4096   # v2 API, Basic auth via server_auth_headers()
+  mcp: 4097              # FastMCP JSON-RPC; also /health /metrics /log /sse
+
+commands:
+  test_fast:             # inner loop: affected files only — append your files
+    cmd: py -m pytest tests/test_package_layout.py tests/test_fsm.py -q
+    note: Replace/augment with the test files covering your change.
+  test_full:             # pre-commit gate: green AND under 50s
+    cmd: py -m pytest tests/ -v
+    max_seconds: 50
+  run:
+    cmd: py daemon.py
+    variants:
+      debug: py daemon.py --debug
+      no_opencode: py daemon.py --no-opencode
+  health:                # after app/MCP is up
+    cmd: powershell -Command "Invoke-RestMethod http://127.0.0.1:4097/health"
+  build:                 # delegates to daemon.spec (assets/ + src datas)
+    cmd: powershell -ExecutionPolicy Bypass -File build.ps1
+    output: dist/Daemon/
+    spec: daemon.spec
+  graphify_update:
+    cmd: graphify update .
+  sync_skills:           # after editing agent-skills/*/SKILL.md
+    cmd: bash scripts/sync-agent-skills.sh
+  generate_ast_map:
+    cmd: py scripts/generate_ast_map.py
+  generate_agent_docs:   # MCP tool/count tables from live code; drift test in test suite
+    cmd: py scripts/generate_agent_docs.py
+    check: py scripts/generate_agent_docs.py --check
+  status:                # read-only live status (ports, health, branch, drift)
+    cmd: powershell -ExecutionPolicy Bypass -File scripts/agent_status.ps1
+  handoff:               # chief/worker label switch; dry-run unless -Apply
+    cmd: powershell -ExecutionPolicy Bypass -File scripts/agent_handoff.ps1 -Issue <N> -To worker
+  smoke_packed:          # packaged-exe boot+health; BLOCKED (exit 2) if an instance already runs
+    cmd: powershell -ExecutionPolicy Bypass -File scripts/smoke_packed.ps1
+
+invariants:
+  - "ui -> autonomy -> {llm, system}; never reverse (tests/test_package_layout.py)"
+  - "Never instantiate PetWindow() raw in tests; use safe_pet_window / mock_background_workers"
+  - "No DEFAULT_CONFIG: new config keys require data/daemon_config.json update"
+  - "Emotions system-driven only; EMOTION_PROFILES in src/animator.py is source of truth"
+  - "MCP intrusive tools consent-gated (CONSENT_TOOL_MAP/FEATURE_TOOL_MAP); writes sandboxed to data/"
+  - "Branch task-<N>-<slug>, squash-merge to master, never commit to master directly"
