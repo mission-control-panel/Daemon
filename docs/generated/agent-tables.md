@@ -21,11 +21,11 @@
 | 10 | `simulate_keystroke` | allow_keyboard_injection | keys |
 | 11 | `move_mouse` | allow_mouse_interference | x, y, click |
 | 12 | `browser_navigation` | allow_browser_redirection | url |
-| 13 | `set_log_level` | always allowed | level |
+| 13 | `set_log_level` | allow_log_level_change | level |
 | 14 | `get_screen_time` | always allowed | — |
 | 15 | `get_activity_metrics` | always allowed | — |
 | 16 | `get_recent_git_diff` | always allowed | — |
-| 17 | `set_reminder` | always allowed | message, time_minutes |
+| 17 | `set_reminder` | allow_audio_disruptions | message, time_minutes |
 | 18 | `get_reminders` | always allowed | — |
 | 19 | `dismiss_reminder` | always allowed | id |
 | 20 | `query_memory` | always allowed | type, keyword, limit |

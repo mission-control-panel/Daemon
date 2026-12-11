@@ -158,6 +158,8 @@ class TestMCPToolRegistration:
     def test_trigger_pet_animation_invalid_state(self):
         """Verify invalid state returns error."""
         mock_thread = Mock(spec=MCPServerThread)
+        mock_thread._config = {"allow_intrusive_animations": True}
+        mock_thread._features = {}
         mock_thread._fsm_bridge = Mock()
         mock_thread._action_layer = Mock()
 
@@ -221,17 +223,85 @@ class TestExtractConsentConfig:
 
 
 class TestSetLogLevel:
+    def _thread(self, consent):
+        t = Mock(spec=MCPServerThread)
+        t._config = consent
+        t._features = {}
+        return t
+
     def test_scopes_to_app_namespace_not_root(self):
         import logging
         root_before = logging.getLogger().level
         src_before = logging.getLogger("src").level
-        _handle_set_log_level(Mock(spec=MCPServerThread), "DEBUG")
+        _handle_set_log_level(self._thread({"allow_log_level_change": True}), "DEBUG")
         try:
             assert logging.getLogger().level == root_before
             assert logging.getLogger("src").level == logging.DEBUG
+            assert CONSENT_TOOL_MAP["set_log_level"] == "allow_log_level_change"
         finally:
             # Restore original 'src' level to avoid leaking state into other tests
             logging.getLogger("src").setLevel(src_before)
+
+    def test_blocked_when_consent_false(self):
+        import logging
+        src_before = logging.getLogger("src").level
+        result = _handle_set_log_level(self._thread({"allow_log_level_change": False}), "DEBUG")
+        assert any("blocked" in c["text"] for c in result["content"])
+        assert logging.getLogger("src").level == src_before
+
+    def test_blocked_when_config_none(self):
+        result = _handle_set_log_level(self._thread(None), "DEBUG")
+        assert any("blocked" in c["text"] for c in result["content"])
+
+    def test_blocked_when_server_thread_none(self):
+        result = _handle_set_log_level(None, "DEBUG")
+        assert any("blocked" in c["text"] for c in result["content"])
+
+
+class TestSetReminderConsent:
+    def _thread(self, consent):
+        t = Mock(spec=MCPServerThread)
+        t._config = consent
+        t._features = {}
+        t._fsm_bridge = Mock()
+        return t
+
+    def test_blocked_when_consent_false(self):
+        t = self._thread({"allow_audio_disruptions": False})
+        result = _handle_set_reminder(t, "stretch", 5)
+        assert any("blocked" in c["text"] for c in result["content"])
+        t._fsm_bridge.reminder_request.emit.assert_not_called()
+        assert CONSENT_TOOL_MAP["set_reminder"] == "allow_audio_disruptions"
+
+    def test_blocked_when_config_none(self):
+        t = self._thread(None)
+        result = _handle_set_reminder(t, "stretch", 5)
+        assert any("blocked" in c["text"] for c in result["content"])
+        t._fsm_bridge.reminder_request.emit.assert_not_called()
+
+    def test_allowed_when_consent_true(self):
+        t = self._thread({"allow_audio_disruptions": True})
+
+        def _emit(action, data):
+            assert action == "set"
+            data["future"].set_result("rem-1")
+
+        t._fsm_bridge.reminder_request.emit.side_effect = _emit
+        result = _handle_set_reminder(t, "stretch", 5)
+        assert any("Reminder set with ID: rem-1" in c["text"] for c in result["content"])
+
+
+class TestUngatedReadToolFailOpen:
+    def test_get_screen_time_allowed_with_config_none(self):
+        t = Mock(spec=MCPServerThread)
+        t._config = None
+        t._features = {}
+        assert _is_tool_allowed(t, "get_screen_time") == (True, "")
+        assert _is_tool_allowed(None, "get_screen_time") == (True, "")
+        with patch("src.persistence.load_state", return_value={}):
+            result = _handle_get_screen_time(t)
+        assert "content" in result
+        assert not any("blocked" in c["text"] for c in result["content"])
 
 
 class TestTriggerPetAnimationConsent:

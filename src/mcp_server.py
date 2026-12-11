@@ -120,6 +120,8 @@ CONSENT_TOOL_MAP = {
     "uia_interact_element": "allow_window_management",
     "vision_capture_screen": "allow_window_management",
     "vision_click_coordinate": "allow_mouse_interference",
+    "set_reminder": "allow_audio_disruptions",
+    "set_log_level": "allow_log_level_change",
 }
 FEATURE_TOOL_MAP = {
     "change_visual_state": "pet_interaction",
@@ -432,20 +434,38 @@ def _create_fastmcp_app(server_thread):
 
     return app
 def _is_tool_allowed(server_thread, tool_name: str) -> tuple[bool, str]:
-    """Check consent for *tool_name*. Returns (allowed, error_message)."""
-    if server_thread is None:
+    """Check consent for *tool_name*. Returns (allowed, error_message).
+
+    Fail closed: gated tools (in CONSENT_TOOL_MAP or FEATURE_TOOL_MAP) are
+    denied when server_thread/_config is unavailable. Ungated tools (in
+    neither map) remain allowed regardless.
+    """
+    consent_key = CONSENT_TOOL_MAP.get(tool_name)
+    feature_key = FEATURE_TOOL_MAP.get(tool_name)
+    if consent_key is None and feature_key is None:
         return True, ""
+
+    if server_thread is None:
+        msg = f"ERROR: Tool '{tool_name}' blocked: server configuration unavailable (fail closed)."
+        logger.warning("MCP Blocked: '%s' denied, server_thread unavailable", tool_name)
+        return False, msg
     config = getattr(server_thread, "_config", None)
     if config is None:
-        return True, ""
-
-    feature_key = FEATURE_TOOL_MAP.get(tool_name)
-    if feature_key is not None and not getattr(server_thread, "_features", {}).get(feature_key, True):
-        msg = f"ERROR: User has disabled feature 'features.{feature_key}'. Tool '{tool_name}' blocked."
-        logger.info("MCP feature disabled: %s (%s)", tool_name, feature_key)
+        msg = f"ERROR: Tool '{tool_name}' blocked: server configuration unavailable (fail closed)."
+        logger.warning("MCP Blocked: '%s' denied, config unavailable", tool_name)
         return False, msg
 
-    consent_key = CONSENT_TOOL_MAP.get(tool_name)
+    if feature_key is not None:
+        features = getattr(server_thread, "_features", None) or {}
+        try:
+            feature_enabled = features.get(feature_key, True)
+        except AttributeError:
+            feature_enabled = True
+        if not feature_enabled:
+            msg = f"ERROR: User has disabled feature 'features.{feature_key}'. Tool '{tool_name}' blocked."
+            logger.info("MCP feature disabled: %s (%s)", tool_name, feature_key)
+            return False, msg
+
     if consent_key is None:
         return True, ""
 
@@ -582,6 +602,10 @@ def _handle_browser_navigation(server_thread, url: str) -> dict:
     return _browser_navigation(url)
 def _handle_set_log_level(server_thread, level: str) -> dict:
     """Handle set_log_level tool call."""
+    allowed, err = _is_tool_allowed(server_thread, "set_log_level")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+
     import logging as _logging
     if not isinstance(level, str):
         return {"content": [{"type": "text", "text": "Invalid level: expected a string"}]}
@@ -651,6 +675,10 @@ def _handle_get_recent_git_diff(server_thread) -> dict:
         return {"content": [{"type": "text", "text": f"Error: {str(e)}"}]}
 def _handle_set_reminder(server_thread, message: str, time_minutes: int) -> dict:
     """Handle set_reminder tool call."""
+    allowed, err = _is_tool_allowed(server_thread, "set_reminder")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+
     import concurrent.futures
     future = concurrent.futures.Future()
     data = {"message": message, "time_minutes": time_minutes, "future": future}

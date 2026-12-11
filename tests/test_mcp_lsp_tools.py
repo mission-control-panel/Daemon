@@ -11,6 +11,8 @@ from src.mcp_server import (
 
 def test_lsp_tools_return_explicit_unconfigured_error():
     thread = Mock(spec=MCPServerThread)
+    thread._config = {}
+    thread._features = {}
     thread._lsp_client = None
 
     result = _handle_lsp_get_diagnostics(thread, None)
@@ -24,6 +26,8 @@ def test_lsp_handlers_delegate_to_client():
     client.get_diagnostics.return_value = [{"message": "bad"}]
     client.symbol_info.return_value = {"definitions": [], "references": []}
     thread = Mock(spec=MCPServerThread)
+    thread._config = {}
+    thread._features = {}
     thread._lsp_client = client
 
     with patch("src.mcp_server._get_lsp_client", return_value=client):
