@@ -361,3 +361,82 @@ def test_rotate_spawn_log_leaves_small_file(tmp_path):
     _rotate_spawn_log(str(log), max_bytes=100)
     assert log.read_bytes() == b"tiny"
     _rotate_spawn_log(str(tmp_path / "missing.log"), max_bytes=100)  # no raise
+
+
+def _fake_run_factory(tasklist_stdout="", tasklist_exc=None):
+    """subprocess.run stub routing netstat/tasklist/taskkill; records calls."""
+    calls = []
+
+    def _run(cmd, **kwargs):
+        calls.append((list(cmd), kwargs))
+        if cmd[0] == "netstat":
+            return FakeCompletedProcess(
+                stdout="  TCP  127.0.0.1:4096  0.0.0.0:0  LISTENING  4242\n")
+        if cmd[0] == "tasklist":
+            if tasklist_exc is not None:
+                raise tasklist_exc
+            return FakeCompletedProcess(stdout=tasklist_stdout)
+        return FakeCompletedProcess(stdout="")
+
+    return _run, calls
+
+
+def _taskkill_cmds(calls):
+    return [cmd for cmd, _ in calls if cmd[0] == "taskkill"]
+
+
+def test_kill_process_on_port_kills_opencode_owner():
+    from src.opencode_serve_manager import _kill_process_on_port
+    run, calls = _fake_run_factory(
+        tasklist_stdout='"opencode.exe","4242","Console","1","12,000 K"\n')
+    with patch("src.opencode_serve_manager.subprocess.run", side_effect=run):
+        assert _kill_process_on_port("127.0.0.1", 4096) is True
+    assert _taskkill_cmds(calls) == [["taskkill", "/F", "/PID", "4242"]]
+    tasklist_cmd, tasklist_kw = next(c for c in calls if c[0][0] == "tasklist")
+    assert tasklist_cmd == ["tasklist", "/FI", "PID eq 4242", "/FO", "CSV", "/NH"]
+    assert tasklist_kw.get("timeout") == 5
+
+
+def test_kill_process_on_port_skips_foreign_owner():
+    from src.opencode_serve_manager import _kill_process_on_port
+    run, calls = _fake_run_factory(
+        tasklist_stdout='"python.exe","4242","Console","1","12,000 K"\n')
+    with patch("src.opencode_serve_manager.subprocess.run", side_effect=run):
+        assert _kill_process_on_port("127.0.0.1", 4096) is False
+    assert _taskkill_cmds(calls) == []
+
+
+def test_kill_process_on_port_skips_when_tasklist_empty_or_errors():
+    from src.opencode_serve_manager import _kill_process_on_port
+    for run, _calls in (
+        _fake_run_factory(tasklist_stdout=""),
+        _fake_run_factory(tasklist_exc=OSError("tasklist boom")),
+        _fake_run_factory(tasklist_exc=Exception("timeout")),
+    ):
+        with patch("src.opencode_serve_manager.subprocess.run", side_effect=run):
+            assert _kill_process_on_port("127.0.0.1", 4096) is False
+        assert _taskkill_cmds(_calls) == []
+
+
+def test_foreign_port_owner_reused_not_killed(tmp_path):
+    """Foreign owner on 4096: ensure returns reuse outcome, never kills/spawns."""
+    from src.opencode_serve_manager import ensure_opencode_serve_running
+    fake_sock = MagicMock()
+    fake_sock.__enter__ = MagicMock(return_value=fake_sock)
+    fake_sock.__exit__ = MagicMock(return_value=False)
+    run, calls = _fake_run_factory(
+        tasklist_stdout='"python.exe","4242","Console","1","12,000 K"\n')
+    with patch("src.opencode_serve_manager.socket.create_connection",
+               return_value=fake_sock), \
+         patch("src.opencode_serve_manager.shutil.which",
+               return_value="C:/fake/opencode.exe"), \
+         patch("src.opencode_serve_manager.subprocess.run", side_effect=run), \
+         patch("src.opencode_serve_manager.subprocess.Popen") as popen:
+        result = ensure_opencode_serve_running(
+            url="http://127.0.0.1:4096",
+            max_wait=1.0,
+            spawn_log_path=str(tmp_path / "serve.log"),
+        )
+    assert result is True
+    assert _taskkill_cmds(calls) == []
+    popen.assert_not_called()
