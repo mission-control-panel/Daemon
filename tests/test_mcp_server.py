@@ -55,6 +55,15 @@ class TestFeatureGates(unittest.TestCase):
         nav.assert_not_called()
 
 
+class TestActivityMetricsTool(unittest.TestCase):
+    def test_tool_registered(self):
+        import asyncio
+        from src.mcp_server import _create_fastmcp_app
+        app = _create_fastmcp_app(unittest.mock.MagicMock())
+        names = [t.name for t in asyncio.run(app.list_tools())]
+        self.assertIn("get_activity_metrics", names)
+
+
 class TestObservabilityRoutes(unittest.TestCase):
     def test_metrics_and_health_routes(self):
         from starlette.testclient import TestClient

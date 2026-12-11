@@ -285,6 +285,7 @@ class PetWindow(QWidget):
             features=self._config.get("features", {}),
             action_layer=self._action_layer,
             rag_retriever=self._rag_retriever,
+            activity_provider=self._activity_snapshot,
         )
         # Keep compatibility wrappers and test doubles bound to same action
         # boundary as production MCP server.
@@ -1168,6 +1169,28 @@ class PetWindow(QWidget):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self.show()
             self.raise_()
+
+    def _activity_snapshot(self) -> dict:
+        """Live pet/user activity for the get_activity_metrics MCP tool."""
+        apm_worker = getattr(self, "_apm_worker", None)
+        typing_buffer = getattr(self, "_typing_buffer", None)
+        fsm = getattr(self, "_fsm", None)
+        mode_manager = getattr(self, "_mode_manager", None)
+        response_manager = getattr(self, "_response_manager", None)
+        return {
+            "apm": int(getattr(self, "_current_apm", 0) or 0),
+            "keystrokes_per_minute": int(getattr(apm_worker, "keystrokes_per_minute", 0) or 0),
+            "clicks_per_minute": int(getattr(apm_worker, "clicks_per_minute", 0) or 0),
+            "idle_seconds": round(float(getattr(self, "_idle_seconds", 0.0) or 0.0), 1),
+            "typing_buffer_chars": int(typing_buffer.char_count()) if typing_buffer is not None else 0,
+            "active_window_app": normalize_window_title(get_active_window_title() or ""),
+            "fsm_state": fsm.current_state.name if fsm is not None else "",
+            "mood_score": getattr(self, "mood_score", 0),
+            "interactions": getattr(self, "interaction_count", 0),
+            "pet_mode": mode_manager.current_mode.value if mode_manager is not None else "",
+            "llm_provider": getattr(self, "_llm_provider", ""),
+            "thought_pool_remaining": int(response_manager.remaining()) if response_manager is not None else 0,
+        }
 
     def _start_event_worker(self) -> None:
         try:
