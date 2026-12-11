@@ -37,7 +37,7 @@ def test_init_observability_without_deps():
             result = src.observability.init_observability()
             assert result["structured_logging"] is False
             assert result["metrics"] is None
-            assert result["tracing"] is None
+            assert "tracing" not in result
 
 
 def test_metrics_recording_functions_noop_when_none():

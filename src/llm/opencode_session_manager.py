@@ -36,7 +36,7 @@ class OpenCodeSessionManager:
         request_timeout: float = 5,
     ) -> None:
         self.server_url = (server_url or DEFAULT_SERVER_URL).rstrip("/")
-        self.enabled = _env_bool("DAEMON_REUSE_OPENCODE_SESSIONS") if enabled is None else enabled
+        self.enabled = _env_bool("DAEMON_REUSE_OPENCODE_SESSIONS", default=True) if enabled is None else enabled
         self.idle_expiry_seconds = float(
             idle_expiry_seconds if idle_expiry_seconds is not None
             else os.environ.get("DAEMON_OPENCODE_SESSION_IDLE_SECONDS", 900)
@@ -73,12 +73,19 @@ class OpenCodeSessionManager:
                 self._expired() or self._turns >= self.max_turns
             ):
                 self._close_locked()
+            created = False
             if not self._session_id:
                 self._session_id = self._create()
                 self._turns = 0
+                created = self._session_id is not None
             if self._session_id:
                 self._turns += 1
                 self._last_used = time.monotonic()
+                logger.debug(
+                    "OpenCode session %s (id=%s..., turn %d/%d)",
+                    "created" if created else "reused",
+                    self._session_id[:8], self._turns, self.max_turns,
+                )
             return self._session_id
 
     def health_check(self) -> bool:
@@ -93,11 +100,18 @@ class OpenCodeSessionManager:
             self._close_locked()
             return False
 
-    def record_result(self, success: bool) -> None:
-        """Refresh activity on success; discard a broken conversation."""
+    def record_result(self, success: bool, session_id: str | None = None) -> None:
+        """Refresh activity on success; discard a broken conversation.
+
+        With a session_id, applies only if it is still the held session —
+        a stale (preempted predecessor) worker must not discard or refresh
+        its successor's reused session. No id keeps legacy unconditional behavior.
+        """
         if not self.enabled:
             return
         with self._lock:
+            if session_id is not None and session_id != self._session_id:
+                return
             if success:
                 self._last_used = time.monotonic()
             else:

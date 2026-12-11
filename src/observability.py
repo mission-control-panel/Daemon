@@ -1,4 +1,4 @@
-"""Observability Stack — Structured logging, metrics, and tracing for Daemon.
+"""Observability Stack — Structured logging and metrics for Daemon.
 
 Provides:
 - Structured JSON logging via structlog
@@ -333,8 +333,6 @@ def init_observability(
         results["metrics"] = None
         if not _PROMETHEUS_AVAILABLE:
             logger.warning("prometheus-client not installed, skipping metrics")
-
-    results["tracing"] = None
 
     return results
 

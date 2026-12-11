@@ -200,7 +200,7 @@ Prometheus `/metrics`, Grafana dashboards, OpenTelemetry tracing.
 - `src/click_through.py` — Fixed hysteresis logic
 - `src/pet_window.py` — Refill lock, `pool_refilled` handler, `_evaluate_emotion` cache, threading import
 - `src/opencode_worker.py` — Session cleanup on abort
-- `src/typing_buffer.py` — 50ms debounce timer
+- `src/system/typing_buffer.py` — 50ms debounce timer
 - `tests/test_session_reuse.py` — Added `_refill_workers_lock` to mock
 
 ### Documentation:

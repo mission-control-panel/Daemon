@@ -68,6 +68,7 @@ class TestSettingsDialog:
         assert values["allow_mouse_interference"] is False
         assert values["allow_window_management"] is False
         assert values["allow_keyboard_injection"] is False
+        assert values["allow_log_level_change"] is False
 
     def test_consent_toggle_changes_get_values(self, app):
         dialog = SettingsDialog()
@@ -75,11 +76,13 @@ class TestSettingsDialog:
         dialog._cb_audio_disruptions.setChecked(True)
         dialog._cb_browser_redirection.setChecked(True)
         dialog._cb_window_management.setChecked(True)
+        dialog._cb_log_level_change.setChecked(True)
         values = dialog.get_values()
         assert values["allow_intrusive_animations"] is False
         assert values["allow_audio_disruptions"] is True
         assert values["allow_browser_redirection"] is True
         assert values["allow_window_management"] is True
+        assert values["allow_log_level_change"] is True
         assert values["allow_clipboard_hijacking"] is False
         assert values["allow_mouse_interference"] is False
         assert values["allow_keyboard_injection"] is False

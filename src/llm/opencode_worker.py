@@ -70,7 +70,6 @@ class OpencodeWorker(QThread):
         self._is_autonomous = is_autonomous
         self._screen_context = screen_context
         self._abort = False
-        self._cancel_event = threading.Event()
         self._last_raw_response = ""
         self._timed_out = False
         self._timing: RequestTiming | None = kwargs.pop("timing", None)
@@ -109,7 +108,6 @@ class OpencodeWorker(QThread):
 
     def abort(self) -> None:
         self._abort = True
-        self._cancel_event.set()
         self._stream_stop.set()
         stream_response = self._stream_response
         if stream_response is not None:
@@ -185,7 +183,11 @@ class OpencodeWorker(QThread):
             if self._stream_thread and self._stream_thread.is_alive():
                 self._stream_thread.join(timeout=1)
             if self._session_manager is not None and self._using_managed_session:
-                self._session_manager.record_result(self._session_request_succeeded)
+                # An aborted (preempted) turn must not report failure: its
+                # successor may already hold this session. Success unchanged.
+                if not (self._abort and not self._session_request_succeeded):
+                    self._session_manager.record_result(
+                        self._session_request_succeeded, session_id)
             else:
                 self._delete_session(session_id)
             self._active_session_id = None

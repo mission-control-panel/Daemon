@@ -245,6 +245,35 @@ def test_cross_store_threaded_mutations_on_shared_brain(tmp_path):
     assert len(raw["diary"]) == 20
 
 
+def test_nondict_main_falls_back_to_bak(tmp_path):
+    brain, path = _make_brain(tmp_path)
+    brain.facts["rescue"] = "me"
+    assert brain.save() is True
+    assert brain.save() is True  # .bak now holds the good brain
+
+    Path(path).write_text(json.dumps([1, 2, 3]), encoding="utf-8")
+    from src.brain_store import BrainStore
+    BrainStore._instances.clear()
+    brain2 = BrainStore.get_instance(path)
+    assert brain2.facts.get("rescue") == "me"
+
+
+def test_save_with_nondict_main_preserves_last_good_bak(tmp_path):
+    brain, path = _make_brain(tmp_path)
+    brain.facts["x"] = "v1"
+    assert brain.save() is True
+    assert brain.save() is True  # .bak now holds v1
+
+    Path(path).write_text(json.dumps(["not", "a", "brain"]), encoding="utf-8")
+    brain.facts["x"] = "v2"
+    assert brain.save() is True
+
+    bak = json.loads(Path(path + ".bak").read_text(encoding="utf-8"))
+    assert bak["facts"] == {"x": "v1"}
+    main = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert main["facts"] == {"x": "v2"}
+
+
 def test_corrupt_main_falls_back_to_bak(tmp_path):
     brain, path = _make_brain(tmp_path)
     brain.facts["rescue"] = "me"

@@ -133,9 +133,10 @@ def _pid_image_name(pid: str) -> Optional[str]:
 def _kill_process_on_port(host: str, port: int) -> bool:
     """Kill the opencode process listening on host:port (netstat + tasklist + taskkill).
 
-    Only a PID whose image name positively contains "opencode" (case-insensitive)
-    is killed; any doubt (foreign image, tasklist failure/parse failure) warns and
-    leaves the process alone — caller reuses the still-bound server.
+    Only a PID whose image name is exactly "opencode"/"opencode.exe"
+    (case-insensitive) is killed; any doubt (foreign image, tasklist
+    failure/parse failure) warns and leaves the process alone — caller
+    reuses the still-bound server.
     Returns True if at least one process was killed, False otherwise.
     Never raises.
     """
@@ -152,7 +153,7 @@ def _kill_process_on_port(host: str, port: int) -> bool:
                 parts = line.split()
                 pid = parts[-1]
                 image = _pid_image_name(pid)
-                if not image or "opencode" not in image.lower():
+                if not image or image.lower() not in {"opencode.exe", "opencode"}:
                     logger.warning(
                         "[serve] port %d owner PID %s (%s) not positively identified "
                         "as opencode; not killing it, reusing existing server",

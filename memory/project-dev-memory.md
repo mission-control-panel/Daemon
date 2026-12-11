@@ -1,5 +1,26 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-11 — Session-per-run for chat (branch task-17-followups, Batch C / S1-S4,S6)
+
+- `OpenCodeSessionManager` now defaults **enabled** (`DAEMON_REUSE_OPENCODE_SESSIONS`
+  unset → on): interactive chat reuses one opencode session per Daemon run
+  (health-checked per acquire, rolled over at `max_turns=20` / idle 900s,
+  deleted on close). `DAEMON_REUSE_OPENCODE_SESSIONS=0` (or false/no/off)
+  restores exact per-message ephemeral behavior — env-only rollback, no config key.
+- Scope is binding chat-only: `_make_llm_worker` passes the manager only when
+  `is_autonomous` is false; autonomous/refill/summary workers never receive it
+  (own ephemeral sessions, deleted per query — unchanged).
+- Close paths verified/audited: settings server-URL change closes old manager,
+  `_on_mode_changed` shutdown body calls `_close_opencode_session()`, and two
+  missing calls added — `_finalize_quit` (the only `QApplication.quit()` path)
+  and the crash-recovery `sys.excepthook` now call `_close_opencode_session()`.
+- `acquire()` debug-logs created-vs-reused + 8-char session id prefix + turn/max
+  (enables live S7 verification by controller; S7 click-through NOT RUN here).
+- S5 rollover seeding via `/{id}/synthetic` SKIPPED per plan conditional —
+  no test pain showed need; revisit only if turn-20 context loss bites live.
+- Worker still reinstantiated per query (`AGENTS.md` Threads invariant amended
+  to state worker-per-query + session-per-run for chat).
+
 ## 2026-12-11 — TODO audit backlog cleared (branch task-15-todo-fixes, SDD 16 tasks)
 
 - All 18 TODO.md audit items resolved (0/12 were already done). Applicability analysis first: 14 applicable, 5 partial (3, 7, 11, 13, 14c scoped to verified remainders), 0 obsolete; two audit errors corrected (build.ps1 is canonical; kernel-metadata.json is README-referenced — both kept).

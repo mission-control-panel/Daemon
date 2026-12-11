@@ -4,7 +4,7 @@
 # Generated agent tables
 
 - MCP tools (`src/mcp_server.py`, `@app.tool()`): **31**
-- Source files (`src/**/*.py`): **71**
+- Source files (`src/**/*.py`): **68**
 - Test files (`tests/**/test_*.py`): **106**
 
 | # | Tool | Gate | Params |
