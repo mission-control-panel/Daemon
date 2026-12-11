@@ -131,6 +131,12 @@ def test_port_closed_spawns_opencode_serve(tmp_path):
     flags = kwargs["creationflags"]
     assert flags & 0x08000000  # CREATE_NO_WINDOW
     assert kwargs.get("start_new_session") is True
+    # TODO 16: serve spawns with cwd at the app/bundle root so it finds
+    # .opencode/opencode.json (daemon_fsm MCP) + skills even when the
+    # packaged exe is launched from a shortcut with a foreign cwd.
+    assert "cwd" in kwargs
+    assert os.path.basename(os.path.normpath(kwargs["cwd"])) == "Daemon" or \
+        os.path.exists(os.path.join(kwargs["cwd"], ".opencode", "opencode.json"))
 
 
 def test_opencode_not_in_path_returns_false(tmp_path):

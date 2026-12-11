@@ -142,8 +142,13 @@ class VisionController:
         if duration < 0:
             return {"success": False, "error": "duration must be non-negative"}
         bounds = self._screen_bounds_provider()
-        cx = max(bounds[0], min(int(x), bounds[2] - 1))
-        cy = max(bounds[1], min(int(y), bounds[3] - 1))
+        cx, cy = int(x), int(y)
+        if not (bounds[0] <= cx < bounds[2] and bounds[1] <= cy < bounds[3]):
+            # Never clamp a hallucinated coordinate onto a corner control
+            # and report success (TODO 21).
+            return {"success": False,
+                    "error": f"coordinates ({cx}, {cy}) outside screen bounds {bounds}",
+                    "x": cx, "y": cy}
         try:
             self._move_cursor(cx, cy, smooth, duration)
             actual_click = "left" if click_type == "double" else click_type
@@ -207,6 +212,10 @@ class VisionController:
         if len(region) != 4:
             raise ValueError("region must contain four coordinates")
         left, top, right, bottom = (int(value) for value in region)
+        if right <= left or bottom <= top:
+            raise ValueError(f"region is inverted or empty: {region}")
+        if right <= bounds[0] or left >= bounds[2] or bottom <= bounds[1] or top >= bounds[3]:
+            raise ValueError(f"region outside screen bounds: {region}")
         left = max(bounds[0], min(left, bounds[2] - 1))
         top = max(bounds[1], min(top, bounds[3] - 1))
         right = max(left + 1, min(right, bounds[2]))

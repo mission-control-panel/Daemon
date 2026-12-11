@@ -185,3 +185,19 @@ class TestBrainSchemaEdgeCases:
                     assert isinstance(DEFAULT_BRAIN[key], int)
                 elif schema["type"] in ("map", "dict"):
                     assert isinstance(DEFAULT_BRAIN[key], dict)
+
+
+def test_brain_update_caps_sizes_and_rejects_bool_int():
+    # TODO 15: unbounded LLM strings/lists bloated the brain file;
+    # bool slipped through isinstance(int) checks.
+    from src.brain_schema import apply_brain_update
+
+    result = apply_brain_update({"user_nickname": "x" * 5000})
+    assert len(result["user_nickname"]) == 1500
+
+    result = apply_brain_update({"intel_archive": [f"{i}" + "y" * 5000 for i in range(500)]})
+    assert len(result["intel_archive"]) == 20
+    assert all(len(i) == 200 for i in result["intel_archive"])
+
+    assert apply_brain_update({"screen_time_warn_sec": True}) == {}
+    assert apply_brain_update({"pet_affinity_score": False}) == {}

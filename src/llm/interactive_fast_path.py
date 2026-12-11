@@ -52,7 +52,7 @@ class InteractiveFastPath:
         self._rag_min_confidence = rag_min_confidence
         self._max_entries = max_entries
         self._clock = clock
-        self._cache: dict[str, FastPathResult] = {}
+        self._cache: dict[str, tuple[int, FastPathResult]] = {}
         self._generation = 0
 
     def invalidate(self) -> None:
@@ -66,15 +66,16 @@ class InteractiveFastPath:
         now = self._clock()
         cached = self._cache.get(normalized)
         if cached is not None:
-            if cached.expires_at > now:
-                return cached
+            gen, cached_result = cached
+            if gen == self._generation and cached_result.expires_at > now:
+                return cached_result
             self._cache.pop(normalized, None)
 
         result = self._memory_result(normalized, now)
         if result is None:
             result = self._rag_result(query, now)
         if result is not None:
-            self._cache[normalized] = result
+            self._cache[normalized] = (self._generation, result)
             while len(self._cache) > self._max_entries:
                 self._cache.pop(next(iter(self._cache)))
         return result
@@ -84,23 +85,43 @@ class InteractiveFastPath:
         query_words = set(normalized.split()) - _QUESTION_WORDS
         if not query_words:
             return None
-        for key, value in facts.items():
-            key_normalized = _normalize(str(key))
-            key_words = set(key_normalized.split())
-            aliases = [key_words]
-            if len(key_words) == 1 and "_" in key_normalized:
-                parts = set(key_normalized.replace("_", " ").split())
-                aliases.append(parts)
-                aliases.append(parts - {"user", "pet", "mission"})
-            if not key_words or query_words not in aliases:
-                continue
-            content = str(value)
+
+        def _result(value) -> FastPathResult:
             return FastPathResult(
-                item={"dialogue": f"I remember: {content}", "thought": "local memory", "type": "idle_thought", "priority": 5},
+                item={"dialogue": f"I remember: {value}", "thought": "local memory", "type": "idle_thought", "priority": 5},
                 source="memory",
                 confidence=1.0,
                 expires_at=now + self._ttl,
             )
+
+        def _split_key(key) -> tuple[set, set]:
+            """(word set, parts set) for a fact key like user_name."""
+            key_normalized = _normalize(str(key))
+            key_words = set(key_normalized.split())
+            if len(key_words) == 1 and "_" in key_normalized:
+                return key_words, set(key_normalized.replace("_", " ").split())
+            return key_words, key_words
+
+        # Pass 1: exact key or full parts ("pet name" -> pet_name). The
+        # stripped alias ({name}) is ambiguous between user/pet, so it
+        # must never win over an exact/full match.
+        stripped_matches = []
+        for key, value in facts.items():
+            key_words, parts = _split_key(key)
+            if query_words in (key_words, parts):
+                return _result(value)
+            if query_words == parts - {"user", "pet", "mission"}:
+                stripped_matches.append((str(key), value))
+
+        # Pass 2: stripped alias. "my name" means the user's; a lone
+        # non-user match is fine, an ambiguous one is not an answer.
+        if not stripped_matches:
+            return None
+        user_matches = [(k, v) for k, v in stripped_matches if k.startswith("user_")]
+        if user_matches:
+            return _result(user_matches[0][1])
+        if len(stripped_matches) == 1:
+            return _result(stripped_matches[0][1])
         return None
 
     def _rag_result(self, query: str, now: float) -> FastPathResult | None:

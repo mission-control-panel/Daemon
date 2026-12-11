@@ -14,6 +14,24 @@ def test_wrap_text_basic(qapp):
     assert "".join(wrapped).replace(" ", "") == text.replace(" ", "")
 
 
+def test_wrap_text_breaks_long_word(qapp):
+    """A word wider than the bubble must wrap inside it, not overflow the edge."""
+    font = QFont("Segoe UI")
+    fm = QFontMetrics(font)
+    text = "x" * 120
+    wrapped = PetRenderer._wrap_text(text, fm, 100)
+    assert len(wrapped) > 1
+    assert all(fm.horizontalAdvance(line) <= 100 for line in wrapped)
+    assert "".join(wrapped) == text
+
+
+def test_wrap_text_preserves_explicit_newlines(qapp):
+    font = QFont("Segoe UI")
+    fm = QFontMetrics(font)
+    wrapped = PetRenderer._wrap_text("line one\nline two", fm, 1000)
+    assert wrapped == ["line one", "line two"]
+
+
 def test_eye_angle_right():
     pet_cx, pet_cy = 120.0, 525.0
     cursor_x, cursor_y = 200, 525

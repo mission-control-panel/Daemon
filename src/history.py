@@ -70,8 +70,8 @@ class History:
     ) -> None:
         entry = {
             "timestamp": time.time(),
-            "user_input": user_input or "",
-            "daemon_response": daemon_response or "",
+            "user_input": (user_input or "")[:4000],
+            "daemon_response": (daemon_response or "")[:4000],
             "action": action or "idle",
         }
         warned, size = self._append_capped(entry)

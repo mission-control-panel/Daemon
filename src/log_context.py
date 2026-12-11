@@ -51,8 +51,9 @@ _SENSITIVE_KEY = re.compile(
 )
 _SENSITIVE_VALUE = re.compile(
     r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]+|"
-    r"\b(?:password|secret|api[_-]?key|access[_-]?token|refresh[_-]?token)"
-    r"\s*[:=]\s*[^\s,;]+"
+    r"\bauthorization\b\s*[:=]?\s*[A-Za-z][\w-]*\s+[A-Za-z0-9._~+/=-]+|"
+    r"\b(?:password|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token)"
+    r"\s*[:=]\s*[^\s,;&]+"
 )
 
 

@@ -86,6 +86,18 @@ def _store_credential(target: str, value: str) -> None:
         ) from exc
 
 
+def _delete_credential(target: str) -> None:
+    """Remove a stored credential (user cleared it in Settings)."""
+    if os.name != "nt":
+        return
+    try:
+        import win32cred
+
+        win32cred.CredDelete(target, win32cred.CRED_TYPE_GENERIC, 0)
+    except Exception:
+        pass  # missing credential or pywin32 quirk: nothing to delete
+
+
 def _secret_value(env_name: str, target: str) -> str:
     value = os.environ.get(env_name, "")
     return value.strip() if value and value.strip() else _credential_manager_value(target)
@@ -675,6 +687,10 @@ def save_config(cfg: dict, path=None) -> None:
                     value = snapshot.get(section, {}).get(key, "") if isinstance(snapshot.get(section), dict) else ""
                     if value and _credential_manager_value(target) != str(value):
                         _store_credential(target, str(value))
+                    elif not value and _credential_manager_value(target):
+                        # Cleared in Settings: delete the stored copy too,
+                        # or it resurrects on the next boot (TODO 26).
+                        _delete_credential(target)
             disk_cfg = _remove_file_secrets(snapshot)
             save_path.parent.mkdir(parents=True, exist_ok=True)
             tmp_path = save_path.parent / (save_path.name + ".tmp")

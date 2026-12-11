@@ -127,3 +127,18 @@ def test_save_is_atomic(tmp_path):
     arm._save()
     assert not Path(cache_path + ".tmp").exists()
     assert Path(cache_path).exists()
+
+
+def test_save_then_bak_recovery(tmp_path, qapp):
+    from src.autonomy.response_manager import AutonomousResponseManager
+    cache_path = str(tmp_path / "cache.json")
+    arm = AutonomousResponseManager(cache_path, MagicMock())
+    arm.thought_pool.add_items(
+        [{"type": "idle_thought", "dialogue": "unique-bak-marker-xyz", "priority": 4}])
+    arm._save()
+    assert Path(cache_path + ".bak").exists()
+    Path(cache_path).write_text("{corrupt", encoding="utf-8")
+    arm.thought_pool._items = []
+    arm._load()
+    dialogues = [i.get("dialogue") for i in arm.thought_pool.save_items()]
+    assert "unique-bak-marker-xyz" in dialogues

@@ -23,6 +23,7 @@ class SettingsDialog(QDialog):
     # onto the Qt UI thread (never touch widgets from a worker thread).
     _models_fetched = pyqtSignal(list)
     _model_validated = pyqtSignal(str, str)  # status_text, style_sheet
+    _voices_fetched = pyqtSignal(list)
 
     def __init__(self, current_mode: str = "desktop_pet", pet_scale: float = 1.0, pet_opacity: float = 0.85,
                  pet_speed: float = 1.0, tts_enabled: bool = True,
@@ -121,18 +122,28 @@ class SettingsDialog(QDialog):
             tab2_layout, "Volume", int(tts_volume * 100), 0, 100,
         )
 
-        voices = self._get_voices()
         voice_row = QHBoxLayout()
         voice_row.addWidget(QLabel("Voice"))
         self._voice_combo = QComboBox()
-        selected_idx = 0
-        for i, (vid, vname) in enumerate(voices):
-            self._voice_combo.addItem(vname, vid)
-            if tts_voice_id and vid == tts_voice_id:
-                selected_idx = i
-        self._voice_combo.setCurrentIndex(selected_idx)
+        # Edge voice is instant; SAPI voices load on a background thread —
+        # pyttsx3.init() on the UI thread froze Settings for seconds.
+        self._voice_combo.addItem("Guy (Edge Neural)", "en-US-GuyNeural")
+        self._want_voice_id = tts_voice_id if isinstance(tts_voice_id, str) else None
+        if isinstance(tts_voice_id, str) and tts_voice_id and tts_voice_id != "en-US-GuyNeural":
+            self._voice_combo.addItem(tts_voice_id, tts_voice_id)
+            self._voice_combo.setCurrentIndex(1)
         self._voice_combo.currentIndexChanged.connect(self.value_changed.emit)
         voice_row.addWidget(self._voice_combo)
+        self._voices_fetched.connect(self._apply_fetched_voices)
+
+        def _load_voices() -> None:
+            try:
+                voices = self._get_voices()
+            except Exception:
+                voices = []
+            self._safe_emit(self._voices_fetched, voices)
+
+        threading.Thread(target=_load_voices, daemon=True).start()
         tab2_layout.addLayout(voice_row)
 
         tab2_layout.addStretch()
@@ -387,8 +398,23 @@ class SettingsDialog(QDialog):
         self._ollama_status_label.setText(status_text)
         self._ollama_status_label.setStyleSheet(style_sheet)
 
+    @pyqtSlot(list)
+    def _apply_fetched_voices(self, voices: list) -> None:
+        """UI-thread: merge background-loaded SAPI voices into the combo."""
+        existing = {self._voice_combo.itemData(i) for i in range(self._voice_combo.count())}
+        for vid, vname in voices:
+            if vid and vid not in existing:
+                self._voice_combo.addItem(vname, vid)
+                existing.add(vid)
+        want = getattr(self, "_want_voice_id", None)
+        if want:
+            idx = self._voice_combo.findData(want)
+            if idx >= 0:
+                self._voice_combo.setCurrentIndex(idx)
+
     def _get_voices(self) -> list[tuple[str, str]]:
         voices = [("en-US-GuyNeural", "Guy (Edge Neural)")]
+        engine = None
         try:
             import pyttsx3
             engine = pyttsx3.init()
@@ -396,6 +422,12 @@ class SettingsDialog(QDialog):
                 voices.append((v.id, f"{v.name} (SAPI)"))
         except Exception:
             pass
+        finally:
+            if engine is not None:
+                try:
+                    del engine
+                except Exception:
+                    pass
         return voices
 
     def _make_rate_row(self, layout, rate):

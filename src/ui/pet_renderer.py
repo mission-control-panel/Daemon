@@ -601,16 +601,31 @@ class PetRenderer:
 
     @staticmethod
     def _wrap_text(text: str, fm: QFontMetrics, max_width: int) -> list:
-        words = text.split()
-        lines, current = [], ""
-        for word in words:
-            test = (current + " " + word).strip()
-            if fm.horizontalAdvance(test) <= max_width:
-                current = test
-            else:
-                if current:
-                    lines.append(current)
-                current = word
-        if current:
-            lines.append(current)
+        lines: list[str] = []
+        for paragraph in text.split("\n"):
+            words = paragraph.split()
+            current = ""
+            for word in words:
+                # Break a word wider than the bubble into fitting chunks
+                # instead of overflowing the edge.
+                while fm.horizontalAdvance(word) > max_width:
+                    cut = 1
+                    while cut < len(word) and fm.horizontalAdvance(word[:cut + 1]) <= max_width:
+                        cut += 1
+                    if current:
+                        lines.append(current)
+                        current = ""
+                    lines.append(word[:cut])
+                    word = word[cut:]
+                test = (current + " " + word).strip()
+                if fm.horizontalAdvance(test) <= max_width:
+                    current = test
+                else:
+                    if current:
+                        lines.append(current)
+                    current = word
+            if current:
+                lines.append(current)
+            elif paragraph == "":
+                lines.append("")
         return lines or [""]

@@ -392,7 +392,6 @@ class PetWindow(QWidget):
 
         self._consecutive_silent = 0
         self._consecutive_engaged = ENGAGED_THRESHOLD
-        self._current_interval = BASE_INTERVAL_SEC
         self._idle_backoff_seconds = 0.0
         self._last_context_snapshot = None
 
@@ -641,8 +640,8 @@ class PetWindow(QWidget):
                 self._update_screen_time()
                 self._screen_time_tick = 0
         except Exception as e:
+            # Log and continue: re-raising here crash-loops every tick.
             logger.critical("CRASH in _master_tick: %s", e, exc_info=True)
-            raise
 
     def _update_screen_time(self) -> None:
         today = datetime.now().strftime("%Y-%m-%d")
@@ -1049,10 +1048,15 @@ class PetWindow(QWidget):
             schema=CODE_ANALYSIS_SCHEMA, is_autonomous=True,
         )
         worker.response_ready.connect(self._on_code_analysis_result)
-        worker.error.connect(lambda e: logger.warning("Code analysis failed: %s", e))
+        worker.error.connect(self._on_code_analysis_error)
         self._code_analysis_worker = worker
         self._autonomous_query_pending = True
         worker.start()
+
+    def _on_code_analysis_error(self, error: str) -> None:
+        logger.warning("Code analysis failed: %s", error)
+        self._autonomous_query_pending = False
+        self._code_analysis_worker = None
 
     def _on_code_analysis_result(self, items: list) -> None:
         self._autonomous_query_pending = False
@@ -1543,7 +1547,6 @@ class PetWindow(QWidget):
             self.update()
         except Exception as e:
             logger.critical("CRASH in _tick: %s", e, exc_info=True)
-            raise
 
     def _build_fsm_context(self) -> FSMContext:
         cursor = self._scaled_cursor_pos()
@@ -1873,7 +1876,6 @@ class PetWindow(QWidget):
         self._clear_bubble_queue()
         self._consecutive_engaged = ENGAGED_THRESHOLD
         self._consecutive_silent = 0
-        self._current_interval = BASE_INTERVAL_SEC
         self._idle_backoff_seconds = 0.0
         self._idle_seconds = 0.0
         self._deferred_trigger_params = None
@@ -1931,7 +1933,7 @@ class PetWindow(QWidget):
         self._fsm.transition_to(PetState.THINKING)
 
         # Dispatch via opencode worker
-        typing = self._typing_buffer.get_context() if self._typing_buffer else ""
+        typing = self._prompt_typing()
         apm = self._apm_worker.apm if self._apm_worker else 0
         self._dispatch_trigger(
             mode="user_input",
@@ -1970,21 +1972,6 @@ class PetWindow(QWidget):
         return True
 
 
-    def _on_opencode_result(self, text: str) -> None:
-        logger.info("LLM response received (chars=%d)", len(text))
-        self._autonomous_query_pending = False
-        self._session_active = True
-        self._fsm.current_state = PetState.IDLE
-        user_input = self._opencode_worker._user_input if self._opencode_worker else ""
-        logger.debug("LLM response dispatched (response_chars=%d, input_chars=%d)", len(text), len(user_input))
-        self._show_bubble(text)
-        self._history.add_entry(user_input, text, "idle")
-        if self._opencode_worker is not None:
-            self._opencode_worker.deleteLater()
-            self._opencode_worker = None
-        self.interaction_count += 1
-        self._boredom_timer_ms = AUTONOMOUS_QUERY_INTERVAL_SEC * 1000
-
     def _on_opencode_error(self, error: str) -> None:
         logger.warning("LLM request failed (category=%s)", error)
         if self.__dict__.get('_force_quit', False):
@@ -2014,7 +2001,7 @@ class PetWindow(QWidget):
                     mode=fallback_mode, user_input=fallback_input,
                     context_hint="python", apm=self._current_apm,
                     idle_seconds=self._idle_seconds,
-                    typing_content=self._typing_buffer.get_context() if hasattr(self, '_typing_buffer') else "",
+                    typing_content=self._prompt_typing(),
                     is_autonomous=False,
                 )
             self._llm_provider = "ollama"
@@ -2196,7 +2183,11 @@ class PetWindow(QWidget):
             self._show_bubble(self._bubble_queue.pop(0)[0])
 
     def _show_bubble(self, text: str) -> None:
-        if self._bubble_timer_ms > 0:
+        busy = self._typewriter_active or self._bubble_timer_ms > 0
+        # The 60s "..." placeholder and the 999999ms streaming sentinel are
+        # not real replies: a real reply replaces them instead of queueing.
+        preemptible = self._bubble_text == "..." or self._bubble_timer_ms >= 999999
+        if busy and not preemptible:
             if len(self._bubble_queue) >= BUBBLE_QUEUE_MAX_SIZE:
                 logger.debug("Bubble dropped because queue is full (chars=%d)", len(text))
                 self._tts.enqueue(text)
@@ -2204,7 +2195,6 @@ class PetWindow(QWidget):
                 return
             import time as _time
             self._bubble_queue.append((text, _time.time()))
-            self._start_typewriter(text)
             self._tts.enqueue(text)
             self.update()
             return
@@ -2457,44 +2447,6 @@ class PetWindow(QWidget):
             self._thought_log_dialog = ThoughtLogDialog(self)
         self._thought_log_dialog.show()
 
-    def _dispatch_multiplexed(self, modes: list[str]) -> None:
-        ide_slug = ""
-        if self._ide_mode:
-            from src.system.active_window import normalize_window_title, get_active_window_title
-            ide_slug = normalize_window_title(get_active_window_title())
-
-        base = self._context_manager.build_autonomous_trigger(
-            mode=modes[0], apm=self._current_apm, idle_seconds=self._idle_seconds,
-            ide_slug=ide_slug,
-        )
-        timing.marks["context"] = time.monotonic() - context_started
-        record_request_phase(timing, "context", "autonomous" if is_autonomous else "user", self._llm_provider)
-        prompt = base + f"\nmodes: {json.dumps(modes)}"
-        
-        if isinstance(self._opencode_worker, QThread) and self._opencode_worker.isRunning():
-            logger.info("Worker busy; dropping multiplexed trigger")
-            return
-            
-        worker = self._make_llm_worker(
-            user_input="", prompt=prompt, is_autonomous=True,
-            session_id=self._opencode_session_id,
-        )
-        self._opencode_worker = worker
-        self._opencode_worker.response_ready.connect(self._on_structured_multiplexed)
-        self._opencode_worker.error_occurred.connect(self._on_opencode_error)
-        self._opencode_worker.session_created.connect(self._on_session_created)
-        self._opencode_worker.start()
-
-    def _on_structured_multiplexed(self, items: list[dict]) -> None:
-        if not items:
-            return
-        gateway = self.__dict__.get("_provider_gateway")
-        if gateway is not None:
-            gateway.record_success(self._llm_provider)
-        self._dispatch_structured(items[0], force=True)
-        for item in items[1:]:
-            self._response_manager.add_items([item])
-
     def _dispatch_structured(self, item: dict, force: bool = False, user_input: str = "") -> None:
         # Access instance storage directly: tests may construct QWidget via __new__.
         timing = self.__dict__.get("_active_request_timing")
@@ -2505,8 +2457,13 @@ class PetWindow(QWidget):
                 timing, "parse_dispatch",
                 "user" if user_input else "autonomous", self._llm_provider,
             )
-        thought = item.get("thought", "")
-        dialogue = item.get("dialogue", "")
+        # LLM JSON fields may be wrong-typed; never let them crash this slot.
+        if not isinstance(item, dict):
+            return
+        _thought = item.get("thought", "")
+        thought = _thought if isinstance(_thought, str) else ""
+        _dialogue = item.get("dialogue", "")
+        dialogue = _dialogue if isinstance(_dialogue, str) else ""
         # Hard-cap bubble text to configured char limit (150 default)
         if len(dialogue) > BUBBLE_MAX_CHARS:
             dialogue = dialogue[:BUBBLE_MAX_CHARS - 3] + "..."
@@ -2551,8 +2508,7 @@ class PetWindow(QWidget):
             # Dynamic GCD: base 8s + 1s per 30 chars
             self._gcd_expiry_timestamp = time.time() + 8.0 + (len(dialogue) / 30.0)
         # Dispatch action from response JSON
-        action = item.get("action")
-        visual_state = item.get("visual_state")
+        action = item.get("action") if isinstance(item.get("action"), str) else None
         if action:
             from src.mcp_server import EXPRESSION_ACTIONS
             if action in EXPRESSION_ACTIONS:
@@ -2560,13 +2516,8 @@ class PetWindow(QWidget):
                 self._fsm_bridge.emit_action_triggered(action, duration_ms, {})
             else:
                 self._fsm_bridge.emit_request(action, None, None)
-        if visual_state:
-            from src.animator import Emotion
-            try:
-                emotion = Emotion(visual_state)
-                self._animator.set_emotion(emotion)
-            except ValueError:
-                logger.warning("Invalid visual_state: %s", visual_state)
+        # NOTE: item["visual_state"] deliberately ignored — emotions are
+        # system-driven (BehaviorController), never LLM-set.
         self._history.add_entry(user_input, dialogue, action or "idle")
         self._last_daemon_action = action or "idle"
         self.interaction_count += 1
@@ -2642,14 +2593,11 @@ class PetWindow(QWidget):
                 mode=mode,
                 apm=event.data.get("apm", 0) if event and hasattr(event, "data") else self._current_apm,
                 idle_seconds=event.data.get("idle_seconds", 0.0) if event and hasattr(event, "data") else self._idle_seconds,
-                typing_content=self._typing_buffer.get_context() if self._typing_buffer else "",
+                typing_content=self._prompt_typing(),
                 is_autonomous=True,
             )
         except Exception:
-            import logging
-            logger = logging.getLogger(__name__)
             logger.exception("Error in _on_autonomous_trigger:")
-            raise
 
 
     _BOREDOM_FALLBACK_JOKES = [
@@ -2716,19 +2664,14 @@ class PetWindow(QWidget):
         if self._behavior:
             self._behavior.on_output_displayed(engaged)
         else:
+            # Fallback for partially-constructed windows (tests): counters
+            # only — the old _current_interval backoff was dead (TODO 19).
             if engaged:
                 self._consecutive_engaged += 1
                 self._consecutive_silent = 0
-                if self._consecutive_engaged >= ENGAGED_THRESHOLD:
-                    self._current_interval = BASE_INTERVAL_SEC
             else:
                 self._consecutive_engaged = 0
                 self._consecutive_silent += 1
-                if self._consecutive_silent >= SILENCE_THRESHOLD:
-                    self._current_interval = min(
-                        self._current_interval * (BACKOFF_MULTIPLIER ** self._consecutive_silent),
-                        MAX_BACKOFF_SEC
-                    )
 
     def _init_diary(self) -> None:
         """Load diary from the local file."""
@@ -2751,9 +2694,18 @@ class PetWindow(QWidget):
                 self._add_diary_entry(entry)
             logger.info("Diary seeded (%d entries)", len(_seed_diary_entries))
         self._refresh_rag_records()
+    def _prompt_typing(self) -> str:
+        # Captured keystrokes may include passwords/secrets typed in other
+        # apps. Only attach them to LLM prompts in IDE/coding context;
+        # local debounce reactions use the buffer directly and stay local.
+        if not (getattr(self, "_ide_mode", False) or getattr(self, "_render_coding_mode", False)):
+            return ""
+        buffer = getattr(self, "_typing_buffer", None)
+        return buffer.get_context() if buffer else ""
+
     def _build_context_snapshot(self) -> dict:
         context = get_active_window_title() or "unknown"
-        typing = self._typing_buffer.get_context() if self._typing_buffer else ""
+        typing = self._prompt_typing()
         apm = self._apm_worker.apm if self._apm_worker else 0
         screen_text = ScreenReader.get_foreground_text() or ""
         
@@ -2816,7 +2768,13 @@ class PetWindow(QWidget):
                 
                 self._opencode_worker.abort()
                 self._opencode_worker.quit()
-                
+                # Orchestrator still holds this worker as active; without
+                # clearing it, submit(preempt=False) below returns None
+                # and the user prompt is silently dropped.
+                _orch = getattr(self, "_llm_orchestrator", None)
+                if _orch is not None:
+                    _orch.clear(self._opencode_worker)
+
                 if not hasattr(self, '_zombie_workers'):
                     self._zombie_workers = set()
                 self._zombie_workers.add(self._opencode_worker)
@@ -2856,6 +2814,8 @@ class PetWindow(QWidget):
         )
         if worker is None:
             logger.info("Orchestrator deferred '%s' trigger", mode)
+            if is_autonomous:
+                self._autonomous_query_pending = False
             return
         self._opencode_worker = worker
 
@@ -2937,6 +2897,9 @@ class PetWindow(QWidget):
     def _fire_deferred_trigger(self) -> None:
         from src.pet_fsm import PetState
         if self._fsm.current_state == PetState.SLEEP:
+            _p = self._deferred_trigger_params
+            if _p and _p.get("is_autonomous", True):
+                self._autonomous_query_pending = False
             self._deferred_trigger_params = None
             return
         params = self._deferred_trigger_params
@@ -2959,6 +2922,7 @@ class PetWindow(QWidget):
             self._deferred_trigger_params = None
             if params.get("is_autonomous", True) and self._current_apm > 80:
                 logger.info("Discarding deferred trigger: APM > 80 (flow state)")
+                self._autonomous_query_pending = False
                 return
             if not (isinstance(self._opencode_worker, QThread) and self._opencode_worker.isRunning()):
                 logger.info("Firing deferred trigger: mode='%s'", params.get("mode", "?"))
@@ -3151,7 +3115,7 @@ class PetWindow(QWidget):
             context_hint=get_active_window_title(),
             apm=apm,
             idle_seconds=self._idle_seconds,
-            typing_content=self._typing_buffer.get_context() if self._typing_buffer else "",
+            typing_content=self._prompt_typing(),
             is_autonomous=True,
         )
 

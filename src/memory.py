@@ -68,9 +68,10 @@ class Memory(StorageBackend):
     def remember(self, key: str, value: str, coalescer: "WriteCoalescer | None" = None) -> None:
         with self._brain.lock:
             with self._lock:
-                self._facts[_normalize_key(key)] = _normalize_value(value)
+                self._facts[_normalize_key(key)] = _normalize_value(value)[:1500]
                 if len(self._facts) > _MAX_FACTS:
-                    oldest = sorted(self._facts.keys())[: len(self._facts) - _MAX_FACTS]
+                    # Dict preserves insertion order: evict oldest first.
+                    oldest = list(self._facts.keys())[: len(self._facts) - _MAX_FACTS]
                     for k in oldest:
                         del self._facts[k]
         self._dispatch_save(coalescer)

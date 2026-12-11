@@ -516,130 +516,20 @@ class OpencodeWorker(QThread):
     # ── Response parsing ────────────────────────────────────────────────────
 
     def _parse_response(self, raw: str) -> list[dict] | None:
-        """Parse LLM response into list[dict].
-
-        Strategies, in order:
-          1. Direct JSON array
-          2. Single JSON object → wrapped in list
-          3. JSONL (multiple objects on separate lines)
-        Returns None if all strategies fail.
-        """
-        if not raw or not raw.strip():
-            return None
-
-        # Trim degenerate responses
-        from src.constants import MAX_RESPONSE_CHARS
-        if len(raw) > MAX_RESPONSE_CHARS:
-            logger.warning("Response truncated from %d to %d chars",
-                           len(raw), MAX_RESPONSE_CHARS)
-            raw = raw[:MAX_RESPONSE_CHARS]
-
-        text = raw.strip()
-
-        # Strip markdown code fences
-        if text.startswith("```"):
-            lines = text.splitlines()
-            inner = []
-            in_fence = False
-            for line in lines:
-                if line.strip().startswith("```") and not in_fence:
-                    in_fence = True
-                    continue
-                if line.strip().startswith("```") and in_fence:
-                    break
-                if in_fence:
-                    inner.append(line)
-            if inner:
-                text = "\n".join(inner).strip()
-
-        # Strategy 1: direct JSON array
-        try:
-            items = json.loads(text)
-            if isinstance(items, list):
-                validated = [i for i in items if isinstance(i, dict)]
-                if validated:
-                    return validated
-            if isinstance(items, dict):
-                return [items]
-        except json.JSONDecodeError:
-            pass
-
-        # Strategy 2: find JSON array in text (bracket matching)
-        start = text.find("[")
-        if start != -1:
-            end = text.rfind("]")
-            if end != -1 and end > start:
-                candidate = text[start:end + 1]
-                for attempt in (candidate, _strip_trailing_commas(candidate)):
-                    try:
-                        items = json.loads(attempt)
-                        if isinstance(items, list):
-                            validated = [i for i in items if isinstance(i, dict)]
-                            if validated:
-                                return validated
-                    except json.JSONDecodeError:
-                        pass
-
-        # Strategy 3: single JSON object
-        start = text.find("{")
-        if start != -1:
-            end = text.rfind("}")
-            if end != -1 and end > start:
-                candidate = text[start:end + 1]
-                for attempt in (candidate, _strip_trailing_commas(candidate)):
-                    try:
-                        obj = json.loads(attempt)
-                        if isinstance(obj, dict):
-                            return [obj]
-                    except json.JSONDecodeError:
-                        pass
-
-        # Strategy 4: JSONL — objects on separate lines
-        items = []
-        for line in text.splitlines():
-            line = line.strip()
-            if line.startswith("{"):
-                try:
-                    obj = json.loads(line)
-                    if isinstance(obj, dict):
-                        items.append(obj)
-                except json.JSONDecodeError:
-                    pass
+        """Parse via the shared parser (strict policy: no free-form wrap)."""
+        from src.llm.response_parsing import parse_llm_response
+        items = parse_llm_response(raw)
         if items:
             return items
-
-        # Strategy 5: numbered-list format weak free models emit instead of
-        # JSON, e.g. '1. **typing_reaction**: "Hehe, nice typing!"'. Recover
-        # typed items deterministically; unknown types are dropped.
-        listed: list[dict] = []
-        for m in re.finditer(
-            r'^\s*\d+[.)]\s*\*{0,2}([A-Za-z_]+)\*{0,2}\s*:\s*["“](.*)["”]\s*$',
-            text, re.MULTILINE,
-        ):
-            itype, dialogue = m.group(1), m.group(2)
-            if itype not in ("typing_reaction", "observation", "intel_roast", "idle_thought"):
-                continue
-            try:
-                dialogue = json.loads(f'"{dialogue}"')
-            except (TypeError, json.JSONDecodeError):
-                pass
-            listed.append({"type": itype, "dialogue": dialogue, "thought": ""})
-        if listed:
-            return listed
-
-        # Strategy N — all strategies exhausted: signal failure explicitly.
-        # Do NOT silently wrap garbage as dialogue — that hides parse errors and
-        # leaves the FSM stuck in AUTONOMOUS_THINKING with no exit.
-        logger.warning("All JSON parse strategies failed (chars=%d): %.300s", len(text), text)
-        self.error.emit("parse_failed")
-        self.error_occurred.emit("parse_failed")
+        if raw and raw.strip():
+            logger.warning("All JSON parse strategies failed (chars=%d): %.300s", len(raw), raw.strip())
+            self.error.emit("parse_failed")
+            self.error_occurred.emit("parse_failed")
         return None
 
     def _extract_brain_update(self, items: list[dict]) -> None:
-        """Emit brain_update_ready if any item contains a brain_update field."""
-        emitted = False
-        for item in items:
-            bu = item.pop("brain_update", None)
-            if bu is not None and not emitted:
-                self.brain_update_ready.emit(bu)
-                emitted = True
+        """Pop brain_update keys; emit the first one found."""
+        from src.llm.response_parsing import pop_brain_update
+        bu = pop_brain_update(items)
+        if bu is not None:
+            self.brain_update_ready.emit(bu)
