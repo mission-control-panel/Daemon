@@ -112,6 +112,73 @@ def test_generate_codebase_map_integration():
         assert "utils.py" in str(map_data["modules"])
 
 
+def _make_src(tmpdir, code='def foo(): pass\n'):
+    src_dir = os.path.join(tmpdir, "src")
+    os.makedirs(src_dir)
+    src_file = os.path.join(src_dir, "main.py")
+    with open(src_file, "w") as f:
+        f.write(code)
+    return src_dir, src_file
+
+
+def test_generate_codebase_map_skips_when_fresh():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        src_dir, src_file = _make_src(tmpdir)
+        output_file = os.path.join(tmpdir, "map.json")
+        generate_codebase_map(src_dir, output_file)
+
+        # Sentinel content with an mtime newer than every input: a rewrite
+        # would replace both, a fresh-skip leaves them byte-identical.
+        with open(output_file, "w") as f:
+            f.write("SENTINEL")
+        fresh_mtime = os.path.getmtime(src_file) + 10
+        os.utime(output_file, (fresh_mtime, fresh_mtime))
+
+        generate_codebase_map(src_dir, output_file)
+
+        with open(output_file) as f:
+            assert f.read() == "SENTINEL"
+        assert os.path.getmtime(output_file) == fresh_mtime
+
+        # Explicit force regenerates even when fresh.
+        generate_codebase_map(src_dir, output_file, force=True)
+        with open(output_file) as f:
+            assert "SENTINEL" not in f.read()
+
+
+def test_generate_codebase_map_regenerates_when_input_newer():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        src_dir, src_file = _make_src(tmpdir)
+        output_file = os.path.join(tmpdir, "map.json")
+        generate_codebase_map(src_dir, output_file)
+        output_mtime = os.path.getmtime(output_file)
+
+        with open(src_file, "w") as f:
+            f.write('def foo(): pass\n\ndef brand_new(): pass\n')
+        newer = output_mtime + 10
+        os.utime(src_file, (newer, newer))
+
+        generate_codebase_map(src_dir, output_file)
+
+        with open(output_file) as f:
+            map_data = json.load(f)
+        assert "brand_new" in map_data["functions"]
+
+
+def test_generate_codebase_map_generates_when_output_missing():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        src_dir, _ = _make_src(tmpdir)
+        output_file = os.path.join(tmpdir, "map.json")
+        generate_codebase_map(src_dir, output_file)
+        os.unlink(output_file)
+
+        generate_codebase_map(src_dir, output_file)
+
+        assert os.path.exists(output_file)
+        with open(output_file) as f:
+            assert "foo" in json.load(f)["functions"]
+
+
 def test_generate_codebase_map_skips_non_py():
     with tempfile.TemporaryDirectory() as tmpdir:
         src_dir = os.path.join(tmpdir, "src")
