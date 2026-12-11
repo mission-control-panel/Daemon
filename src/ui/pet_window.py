@@ -1860,16 +1860,19 @@ class PetWindow(QWidget):
 
         if text.startswith("!remember "):
             parts = text[10:].strip()
+            key = value = ""
             if ":" in parts:
-                key, value = parts.split(":", 1)
-                self._memory.remember(key.strip(), value.strip())
+                key, value = (p.strip() for p in parts.split(":", 1))
+            if key and value:
+                self._memory.remember(key, value)
                 self._refresh_rag_records()
-                self._show_bubble(f"Alright, alright... I'll remember: {key.strip()}! Don't make me forget, man!")
+                self._show_bubble(f"Alright, alright... I'll remember: {key}! Don't make me forget, man!")
             else:
                 self._show_bubble("Oh geez... usage is !remember key: value. Get it right, dude!")
             return
-        if text.startswith("!forget"):
-            key = text[7:].strip()
+        forget_match = re.match(r"^!forget(?:\s+(.*))?$", text)
+        if forget_match:
+            key = (forget_match.group(1) or "").strip()
             if self._memory.forget(key):
                 self._refresh_rag_records()
                 self._show_bubble(f"Oh man... I forgot: {key}. It's gone forever!")

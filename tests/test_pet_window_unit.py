@@ -395,3 +395,72 @@ def test_finalize_quit_flushes_after_aborting_workers(safe_pet_window, monkeypat
         assert order.index(f"abort:{name}") < flush_at, order
     assert order[-1] == "app_quit"
     assert order[-2] == "flush"
+
+
+# ── TODO 15: chat command parsing edges ───────────────────────────────────
+
+def _chat_window(safe_pet_window, tmp_path, seed):
+    from src.memory import Memory
+    mem = Memory(path=str(tmp_path / "mem.json"), coalescer=MagicMock())
+    for k, v in seed.items():
+        mem.remember(k, v)
+    safe_pet_window._memory = mem
+    safe_pet_window._refresh_rag_records = MagicMock()
+    safe_pet_window._show_bubble = MagicMock()
+    safe_pet_window._dispatch_trigger = MagicMock()
+    safe_pet_window._try_interactive_fast_path = MagicMock(return_value=False)
+    return safe_pet_window, mem
+
+
+def _submit(win, text):
+    win._input_field.setText(text)
+    win._on_input_submitted()
+
+
+@pytest.mark.fast
+def test_forgetfully_with_arg_is_not_a_forget_command(safe_pet_window, tmp_path):
+    win, mem = _chat_window(safe_pet_window, tmp_path, {"fully": "keepme", "x": "keepx"})
+    _submit(win, "!forgetfully x")
+    assert mem.get_all() == {"fully": "keepme", "x": "keepx"}
+    win._dispatch_trigger.assert_called_once()  # fell through to normal chat
+    assert not any("forgot" in str(c) for c in win._show_bubble.call_args_list)
+
+
+@pytest.mark.fast
+def test_forgetfully_bare_is_not_a_forget_command(safe_pet_window, tmp_path):
+    win, mem = _chat_window(safe_pet_window, tmp_path, {"fully": "keepme"})
+    _submit(win, "!forgetfully")
+    assert mem.recall("fully") == "keepme"
+    win._dispatch_trigger.assert_called_once()
+
+
+@pytest.mark.fast
+def test_forget_exact_key_still_deletes(safe_pet_window, tmp_path):
+    win, mem = _chat_window(safe_pet_window, tmp_path, {"k": "v"})
+    _submit(win, "!forget k")
+    assert mem.recall("k") is None
+    win._dispatch_trigger.assert_not_called()
+    assert any("forgot" in str(c) for c in win._show_bubble.call_args_list)
+
+
+@pytest.mark.fast
+def test_remember_valid_still_works(safe_pet_window, tmp_path):
+    win, mem = _chat_window(safe_pet_window, tmp_path, {})
+    _submit(win, "!remember k: v")
+    assert mem.recall("k") == "v"
+
+
+@pytest.mark.fast
+def test_remember_empty_key_rejected_with_feedback(safe_pet_window, tmp_path):
+    win, mem = _chat_window(safe_pet_window, tmp_path, {})
+    _submit(win, "!remember : v")
+    assert mem.get_all() == {}
+    assert any("usage is !remember" in str(c) for c in win._show_bubble.call_args_list)
+
+
+@pytest.mark.fast
+def test_remember_empty_value_rejected_with_feedback(safe_pet_window, tmp_path):
+    win, mem = _chat_window(safe_pet_window, tmp_path, {})
+    _submit(win, "!remember k:")
+    assert mem.get_all() == {}
+    assert any("usage is !remember" in str(c) for c in win._show_bubble.call_args_list)

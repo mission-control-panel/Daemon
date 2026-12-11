@@ -1117,11 +1117,17 @@ def _read_file(file_path: str, start_line: int, end_line: int) -> dict:
 
     _evict_stale_file_cache()
 
-    # Check cache
-    import time
-    cache_key = f"{file_path}:{start_line or 1}:{end_line or 'end'}"
+    # Check cache: key includes resolved path + stat, so edits within the TTL
+    # are not served stale and alternate spellings share one entry.
+    try:
+        _st = os.stat(abs_path)
+        cache_key = (os.path.normcase(os.path.realpath(abs_path)),
+                     start_line or 1, end_line or "end",
+                     _st.st_mtime_ns, _st.st_size)
+    except OSError:
+        cache_key = None  # stat failure: bypass cache (read fresh, don't store)
     now = time.time()
-    if cache_key in _FILE_CACHE and (now - _CACHE_TIMESTAMPS.get(cache_key, 0)) < _FILE_CACHE_TTL:
+    if cache_key is not None and cache_key in _FILE_CACHE and (now - _CACHE_TIMESTAMPS.get(cache_key, 0)) < _FILE_CACHE_TTL:
         logger.debug("MCP read_file cache hit: %s", file_path)
         return _FILE_CACHE[cache_key]
 
@@ -1140,9 +1146,10 @@ def _read_file(file_path: str, start_line: int, end_line: int) -> dict:
         content += "\n... (truncated at 500 lines max, use start_line/end_line to paginate)"
     result = {"content": [{"type": "text", "text": header + content}]}
 
-    # Cache the result
-    _FILE_CACHE[cache_key] = result
-    _CACHE_TIMESTAMPS[cache_key] = now
+    # Cache the result (unless stat failed above — then bypassed entirely)
+    if cache_key is not None:
+        _FILE_CACHE[cache_key] = result
+        _CACHE_TIMESTAMPS[cache_key] = now
 
     return result
 def _search_codebase(server_thread, search_term: str) -> dict:

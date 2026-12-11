@@ -380,3 +380,58 @@ class TestBlackmailCapturePrune:
 
         remaining = sorted(p.name for p in tmp_path.iterdir())
         assert remaining == [f"evidence_{i:02d}.png" for i in range(5, 25)]
+
+
+class TestReadFileCacheStatKey:
+    """TODO 16: cache key must include resolved path + mtime_ns + size."""
+
+    def _setup(self, tmp_path, monkeypatch):
+        import src.mcp_server as ms
+        ms._FILE_CACHE.clear()
+        ms._CACHE_TIMESTAMPS.clear()
+        monkeypatch.setattr(
+            "src.mcp_server._validate_mcp_path",
+            lambda rel, root=None: os.path.normpath(os.path.join(str(tmp_path), rel)),
+        )
+        return ms
+
+    def _text(self, result):
+        return result["content"][0]["text"]
+
+    def test_read_file_cache_returns_new_content_after_edit_within_ttl(self, tmp_path, monkeypatch):
+        self._setup(tmp_path, monkeypatch)
+        p = tmp_path / "note.txt"
+        p.write_text("old content\n", encoding="utf-8")
+        first = self._text(_handle_read_file(None, "note.txt", None, None))
+        assert "old content" in first
+        p.write_text("new longer content here\n", encoding="utf-8")  # different size
+        second = self._text(_handle_read_file(None, "note.txt", None, None))
+        assert "new longer content here" in second
+        assert "old content" not in second
+
+    def test_read_file_cache_unchanged_file_same_content(self, tmp_path, monkeypatch):
+        ms = self._setup(tmp_path, monkeypatch)
+        (tmp_path / "note.txt").write_text("same\n", encoding="utf-8")
+        first = self._text(_handle_read_file(None, "note.txt", None, None))
+        second = self._text(_handle_read_file(None, "note.txt", None, None))
+        assert first == second
+        assert "same" in second
+        assert len(ms._FILE_CACHE) == 1
+
+    def test_read_file_cache_unifies_path_spellings(self, tmp_path, monkeypatch):
+        ms = self._setup(tmp_path, monkeypatch)
+        (tmp_path / "note.txt").write_text("same\n", encoding="utf-8")
+        (tmp_path / "sub").mkdir()
+        first = self._text(_handle_read_file(None, "note.txt", None, None))
+        second = self._text(_handle_read_file(None, "sub/../note.txt", None, None))
+        assert "same" in first and "same" in second
+        assert len(ms._FILE_CACHE) == 1
+
+    def test_read_file_cache_respects_line_range(self, tmp_path, monkeypatch):
+        ms = self._setup(tmp_path, monkeypatch)
+        (tmp_path / "note.txt").write_text("line one\nline two\n", encoding="utf-8")
+        first = self._text(_handle_read_file(None, "note.txt", 1, 1))
+        second = self._text(_handle_read_file(None, "note.txt", 2, 2))
+        assert "line one" in first and "line two" not in first
+        assert "line two" in second and "line one" not in second
+        assert len(ms._FILE_CACHE) == 2
