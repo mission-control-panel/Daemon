@@ -1,5 +1,12 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-11 — TODO audit backlog cleared (branch task-15-todo-fixes, SDD 16 tasks)
+
+- All 18 TODO.md audit items resolved (0/12 were already done). Applicability analysis first: 14 applicable, 5 partial (3, 7, 11, 13, 14c scoped to verified remainders), 0 obsolete; two audit errors corrected (build.ps1 is canonical; kernel-metadata.json is README-referenced — both kept).
+- Must-fix: brain saves atomic + dirty-flag honest; shared-state identity/locks + config reader window; MCP mutating tools consent-gated fail-closed (no bearer token — loopback boundary, ruling R1); commonpath path checks; serve-kill identity verification; query_memory history on real API; prompt-injection escaping in all builders; shutdown flush-last + diary on all exit paths.
+- Cleanup: regex guard/blackmail cap/TTS temp leaks; chat word-boundary commands; stat-keyed read_file cache; AST-map freshness skip; dead dialogs file + History compat deleted; dead opencode forwarding path deleted (MCPExecutionBudget kept — live via Ollama); OTEL block + aiohttp/otel deps removed (live observability helpers kept); 15 tests-only wrappers deleted (3 kept, now zero-importer); 5 root one-off scripts deleted, `/thoughts*.json` gitignored.
+- Per-task minors (~25) deferred in SDD ledger for final-review triage; none blocking. Deferred candidates worth a follow-up: Settings checkbox for allow_log_level_change, exact image-name set for serve-kill, config_get live-subtree return, kept-3 wrapper deletion, AGENTS.md:38 stale example, session-per-run plan (docs in .superpowers/sdd/one-session-per-run/plan.md — not yet implemented).
+
 ## 2026-12-11 — Serve log rotation cap (branch task-14-log-rotation)
 
 - `%TEMP%\opencode-serve.log` grew unbounded (debug-level serve stdout, ~1MB/day).
