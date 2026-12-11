@@ -25,6 +25,19 @@ def _normalize_value(value: str) -> str:
     # Values go into prompts too: collapse each newline run to one space.
     return _newlines_re.sub(" ", value).strip()
 
+
+def _escape_fact(text: str) -> str:
+    # Local mirror of context_manager._escape_dynamic (memory must not
+    # import src.llm): truncate, flatten to one line, XML-escape, and
+    # break up block sentinels. Legacy facts loaded from brain.json bypass
+    # remember()'s normalization, so escape again at render time.
+    s = _newlines_re.sub(" ", str(text)[:1500])
+    s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    for sentinel in ("[END TOKENS]", "=== END CODE ==="):
+        s = s.replace(sentinel, sentinel[:-1] + " " + sentinel[-1])
+    return s
+
+
 class Memory(StorageBackend):
     # Lock order (never reversed): BrainStore.lock is OUTER (the cross-store
     # serializer shared with History/DiaryStore), Memory._lock is INNER.
@@ -93,7 +106,7 @@ class Memory(StorageBackend):
             items = items[-max_facts:]
         lines = ["## What Daemon remembers about you:"]
         for k, v in items:
-            lines.append(f"- {k}: {v}")
+            lines.append(f"- {_escape_fact(k)}: {_escape_fact(v)}")
         return "\n".join(lines)
 
     def save(self) -> bool:

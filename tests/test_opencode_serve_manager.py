@@ -397,6 +397,18 @@ def test_kill_process_on_port_kills_opencode_owner():
     assert tasklist_kw.get("timeout") == 5
 
 
+def test_kill_process_on_port_skips_pid_mismatch():
+    """E1-3: tasklist row whose PID column differs from the requested PID
+    must not be trusted as identifying the port owner — no kill."""
+    from src.opencode_serve_manager import _kill_process_on_port, _pid_image_name
+    run, calls = _fake_run_factory(
+        tasklist_stdout='"opencode.exe","9999","Console","1","12,000 K"\n')
+    with patch("src.opencode_serve_manager.subprocess.run", side_effect=run):
+        assert _pid_image_name("4242") is None
+        assert _kill_process_on_port("127.0.0.1", 4096) is False
+    assert _taskkill_cmds(calls) == []
+
+
 def test_kill_process_on_port_skips_foreign_owner():
     from src.opencode_serve_manager import _kill_process_on_port
     run, calls = _fake_run_factory(

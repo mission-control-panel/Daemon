@@ -456,6 +456,37 @@ def test_finalize_quit_flushes_after_aborting_workers(safe_pet_window, monkeypat
     w._interactive_session_manager.close.assert_called_once()
 
 
+@pytest.mark.fast
+def test_finalize_quit_quits_even_if_session_close_raises(safe_pet_window, monkeypatch):
+    """E1-1: a failing manager close must not skip QApplication.quit()."""
+    from PyQt6.QtWidgets import QApplication
+
+    order = []
+    w = safe_pet_window
+    w._summary_worker = None
+    w._write_coalescer = MagicMock()
+    w._opencode_worker = None
+    w._refill_workers = {}
+    w._zombie_workers = set()
+    w._code_analysis_worker = None
+    w._event_worker = None
+    w._tts = None
+    w._apm_worker = None
+    w._typing_buffer = None
+    w._mcp_server = MagicMock()
+    w._mcp_server.isRunning.return_value = False
+
+    def _boom():
+        raise RuntimeError("manager close boom")
+
+    w._close_opencode_session = _boom
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: order.append("app_quit")))
+
+    w._finalize_quit()  # must not raise
+
+    assert order == ["app_quit"]
+
+
 # ── TODO 15: chat command parsing edges ───────────────────────────────────
 
 def _chat_window(safe_pet_window, tmp_path, seed):

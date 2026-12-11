@@ -1004,7 +1004,10 @@ class PetWindow(QWidget):
         if hasattr(self, '_write_coalescer') and self._write_coalescer:
             self._write_coalescer.stop()
             self._write_coalescer.flush()
-        self._close_opencode_session()
+        try:
+            self._close_opencode_session()
+        except Exception as e:
+            logger.warning("Opencode session close failed (ignored): %s", e)
         # Quit the application
         from PyQt6.QtWidgets import QApplication
         QApplication.quit()
@@ -1092,7 +1095,10 @@ class PetWindow(QWidget):
             self._opencode_worker.quit()
             self._opencode_worker.wait(5000)
         self._deferred_trigger_params = None
-        self._close_opencode_session()
+        try:
+            self._close_opencode_session()
+        except Exception as e:
+            logger.warning("Opencode session close failed (ignored): %s", e)
         self._typing_buffer.stop()
         self._tts.stop()
         self._apm_worker.stop()

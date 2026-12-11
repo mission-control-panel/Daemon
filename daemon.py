@@ -96,6 +96,11 @@ def _emergency_flush(window: "PetWindow | None" = None) -> None:
             window._diary_store.save()
     except Exception:
         pass
+    try:
+        if hasattr(window, '_close_opencode_session'):
+            window._close_opencode_session()
+    except Exception:
+        pass
 
 
 def _save_window_on_exit(window: "PetWindow | None") -> None:
@@ -115,7 +120,8 @@ def _save_window_on_exit(window: "PetWindow | None") -> None:
         if store is None:
             continue
         try:
-            store.save()
+            if store.save() is False:
+                logger.warning("Shutdown %s save returned False", attr)
         except Exception:
             logger.warning("Shutdown %s save failed", attr, exc_info=True)
 

@@ -132,6 +132,27 @@ def test_save_window_on_exit_none_is_noop():
     _save_window_on_exit(None)  # must not raise
 
 
+def test_save_window_on_exit_warns_when_save_returns_false(caplog):
+    """E1-4: a store whose save() returns False logs a warning (parity with
+    the coalescer) instead of failing silently."""
+    import logging
+    from unittest.mock import MagicMock
+
+    from daemon import _save_window_on_exit
+
+    window = MagicMock()
+    window._log_data_state.return_value = None
+    window._memory.save.return_value = False
+
+    with caplog.at_level(logging.WARNING, logger="daemon"):
+        _save_window_on_exit(window)  # must not raise
+
+    assert any(
+        "_memory" in rec.message and "False" in rec.message
+        for rec in caplog.records if rec.levelno == logging.WARNING
+    ), caplog.records
+
+
 def test_emergency_flush_saves_diary():
     """TODO 7: atexit/crash flush saves the diary unconditionally, not
     only when the coalescer has it marked dirty."""
@@ -145,4 +166,18 @@ def test_emergency_flush_saves_diary():
     window._write_coalescer.flush.assert_called_once_with()
     window._memory.save.assert_called_once_with()
     window._history.save.assert_called_once_with()
+    window._diary_store.save.assert_called_once_with()
+    # E1-2: atexit flush also best-effort closes the interactive session.
+    window._close_opencode_session.assert_called_once_with()
+
+
+def test_emergency_flush_session_close_failure_never_raises():
+    """E1-2: a raising session close must not mask the flush or propagate."""
+    from unittest.mock import MagicMock
+
+    from daemon import _emergency_flush
+
+    window = MagicMock()
+    window._close_opencode_session.side_effect = RuntimeError("close boom")
+    _emergency_flush(window)  # must not raise
     window._diary_store.save.assert_called_once_with()
