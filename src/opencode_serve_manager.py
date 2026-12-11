@@ -139,6 +139,28 @@ def _kill_process_on_port(host: str, port: int) -> bool:
         return False
 
 
+_SPAWN_LOG_MAX_BYTES = 5_000_000
+
+
+def _rotate_spawn_log(path: str, max_bytes: int = _SPAWN_LOG_MAX_BYTES) -> None:
+    """Roll the serve stdout log at spawn when oversized (keep 2 backups).
+
+    Runs before the new handle opens and after any previous serve process
+    was killed, so rename never fights a live writer; failures are logged
+    at debug and spawning proceeds with the existing file.
+    """
+    try:
+        if os.path.getsize(path) <= max_bytes:
+            return
+        for src, dst in ((path + ".1", path + ".2"), (path, path + ".1")):
+            try:
+                os.replace(src, dst)
+            except OSError:
+                pass
+    except OSError as e:
+        logger.debug("[serve] spawn log rotation skipped: %s", e)
+
+
 def ensure_opencode_serve_running(
     url: str = _DEFAULT_URL,
     max_wait: float = _DEFAULT_MAX_WAIT_SEC,
@@ -213,6 +235,7 @@ def ensure_opencode_serve_running(
         )
         env["OPENCODE_SERVER_PASSWORD"] = _SERVE_PASSWORD
         session_set("opencode_server_password", _SERVE_PASSWORD)
+        _rotate_spawn_log(spawn_log_path)
         log_file = open(spawn_log_path, "ab", buffering=0)
         proc = popen(
             [bin_path, "serve", "--port", str(port), "--print-logs", "--log-level", "debug"],
