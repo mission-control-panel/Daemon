@@ -602,7 +602,11 @@ def _handle_get_activity_metrics(server_thread) -> dict:
     from src.system.activity_metrics import get_system_metrics
     from src.persistence import load_state
 
-    data: dict = {"system": get_system_metrics()}
+    try:
+        data: dict = {"system": get_system_metrics()}
+    except Exception:
+        logger.warning("system metrics failed", exc_info=True)
+        data = {"system": {}}
     provider = getattr(server_thread, "_activity_provider", None)
     if callable(provider):
         try:
@@ -615,7 +619,7 @@ def _handle_get_activity_metrics(server_thread) -> dict:
     except Exception:
         logger.warning("screen_time load failed", exc_info=True)
         data["screen_time"] = {}
-    return {"content": [{"type": "text", "text": json.dumps(data, indent=2)}]}
+    return {"content": [{"type": "text", "text": json.dumps(data, indent=2, default=str)}]}
 def _handle_get_recent_git_diff(server_thread) -> dict:
     """Handle get_recent_git_diff tool call."""
     import subprocess

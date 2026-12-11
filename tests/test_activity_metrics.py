@@ -26,6 +26,14 @@ def test_get_system_metrics_shape():
         assert value is None or isinstance(value, (int, float))
     if metrics["memory_percent"] is not None:
         assert 0.0 <= metrics["memory_percent"] <= 100.0
+    import os
+    if os.name == "nt":
+        # These samplers must actually work on Windows (cpu may be None on
+        # the very first sample, which only establishes the baseline).
+        assert metrics["process_memory_mb"] is not None
+        assert metrics["uptime_seconds"] is not None
+        assert metrics["disk_free_mb"] is not None
+        assert metrics["memory_percent"] is not None
 
 
 def test_apm_split_key_click_rates(qapp):

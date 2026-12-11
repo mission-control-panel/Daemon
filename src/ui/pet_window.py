@@ -1183,7 +1183,7 @@ class PetWindow(QWidget):
             "clicks_per_minute": int(getattr(apm_worker, "clicks_per_minute", 0) or 0),
             "idle_seconds": round(float(getattr(self, "_idle_seconds", 0.0) or 0.0), 1),
             "typing_buffer_chars": int(typing_buffer.char_count()) if typing_buffer is not None else 0,
-            "active_window": get_active_window_title() or "",
+            "active_window_app": normalize_window_title(get_active_window_title() or ""),
             "fsm_state": fsm.current_state.name if fsm is not None else "",
             "mood_score": getattr(self, "mood_score", 0),
             "interactions": getattr(self, "interaction_count", 0),

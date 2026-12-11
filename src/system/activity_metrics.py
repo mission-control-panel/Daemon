@@ -89,8 +89,15 @@ class _ProcessMemoryCounters(ctypes.Structure):
 def _process_memory_mb() -> int | None:
     counters = _ProcessMemoryCounters()
     counters.cb = ctypes.sizeof(counters)
-    ok = ctypes.windll.psapi.GetProcessMemoryInfo(
-        ctypes.windll.kernel32.GetCurrentProcess(),
+    # GetCurrentProcess returns a pseudo-handle (-1) that default c_int
+    # restype truncates; declare signatures so the pointer survives intact.
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    psapi = ctypes.windll.psapi
+    psapi.GetProcessMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
+    psapi.GetProcessMemoryInfo.restype = ctypes.c_int
+    ok = psapi.GetProcessMemoryInfo(
+        kernel32.GetCurrentProcess(),
         ctypes.byref(counters),
         ctypes.sizeof(counters),
     )
