@@ -5,7 +5,7 @@
 
 - MCP tools (`src/mcp_server.py`, `@app.tool()`): **29**
 - Source files (`src/**/*.py`): **65**
-- Test files (`tests/**/test_*.py`): **105**
+- Test files (`tests/**/test_*.py`): **106**
 
 | # | Tool | Gate | Params |
 |---|------|------|--------|

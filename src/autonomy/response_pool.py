@@ -180,6 +180,9 @@ class ThoughtPool(QObject):
         if len(self._items) > self._max_size:
             self._items = self._items[-self._max_size:]
 
+    def clear(self) -> None:
+        self._items = []
+
     def remaining(self) -> int:
         return len(self._items)
 
