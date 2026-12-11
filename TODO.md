@@ -4,7 +4,7 @@ Source: full-repo audit 2026-12-11 (read-only, ponytail-audit). Work these after
 
 ## Resolution 2026-12-11 — branch task-15-todo-fixes (SDD, 16 tasks, each independently reviewed)
 
-All items below implemented and merged via one squash PR. Partials were scoped to their verified remainders (see progress ledger in git history): item 3 escaping added to all builders (helpers pre-existed unused); item 7 ordering/diary gaps closed (crash flush pre-existed); item 11 OTEL/deps removed, live helpers kept; item 13 only the 5 unreferenced scripts deleted (build.ps1 + kernel-metadata.json kept per R5); item 14c only the 3 leaking TTS paths fixed (playback already cleaned). Deferred minors from per-task reviews are recorded in the SDD ledger.
+All items below implemented on this branch (task-15-todo-fixes) and landed via its squash PR. Partials were scoped to their verified remainders (see progress ledger in git history): item 3 escaping added to all builders (helpers pre-existed unused); item 7 ordering/diary gaps closed (crash flush pre-existed); item 11 OTEL/deps removed, live helpers kept; item 13 only the 5 unreferenced scripts deleted (build.ps1 + kernel-metadata.json kept per R5); item 14c only the 3 leaking TTS paths fixed (playback already cleaned). Deferred minors from per-task reviews are recorded in the SDD ledger.
 
 ## Must fix
 
