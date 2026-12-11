@@ -3,7 +3,6 @@ import logging
 import time
 from typing import TYPE_CHECKING
 from src.brain_store import BrainStore
-from src.storage_backend import StorageBackend
 from src.constants import HISTORY_MAX_ENTRIES
 
 logger = logging.getLogger(__name__)
@@ -12,12 +11,11 @@ if TYPE_CHECKING:
     from src.write_coalescer import WriteCoalescer
 
 
-class History(StorageBackend):
+class History:
     def __init__(self, path: str | None = None,
                  coalescer: "WriteCoalescer | None" = None) -> None:
         self._brain = BrainStore.get_instance(path)
         self._coalescer = coalescer
-        self._dirty = False
         self._warned_full = False
 
     @property
@@ -121,78 +119,6 @@ class History(StorageBackend):
         with self._brain.lock:
             self._brain._load()
 
-    @property
-    def _turns(self):
-        return self._entries
-
-    def add(self, role: str, content: str) -> None:
-        entry = {
-            "timestamp": time.time(),
-            "role": role,
-            "content": content,
-            "user_input": content if role == "user" else "",
-            "daemon_response": content if role != "user" else "",
-            "action": "idle",
-        }
-        warned, size = self._append_capped(entry)
-        if warned:
-            logger.warning("History at %.0f%% capacity (%d/%d)",
-                          size / HISTORY_MAX_ENTRIES * 100,
-                          size, HISTORY_MAX_ENTRIES)
-        self._dirty = True
-        self._dispatch_save()
-
-    def get(self, key: str) -> dict | None:
-        try:
-            idx = int(key)
-        except (TypeError, ValueError):
-            return None
-        with self._brain.lock:
-            try:
-                return self._copy(self._turns[idx])
-            except IndexError:
-                return None
-
-    def set(self, key: str, value) -> bool:
-        if isinstance(value, dict):
-            with self._brain.lock:
-                self._turns.append(value)
-                while len(self._turns) > HISTORY_MAX_ENTRIES:
-                    self._turns.pop(0)
-                self._dirty = True
-            self._dispatch_save()
-        else:
-            self.add(role="user", content=str(value))
-        return True
-
-    def query(self, filter_fn=None, limit: int = 50) -> list[dict]:
-        # Snapshot under the lock; filter_fn is an arbitrary callback and
-        # runs unlocked on the snapshot.
-        turns = self._snapshot()
-        entries = []
-        for i, t in enumerate(turns):
-            role = t.get('role', '')
-            content = t.get('content', '')
-            if not role and not content:
-                user_val = t.get('user_input')
-                daemon_val = t.get('daemon_response')
-                if user_val is not None or daemon_val is not None:
-                    role = "user" if user_val else "daemon"
-                    content = user_val if user_val else daemon_val
-            entry = {
-                "id": str(i),
-                "content": f"{role}: {content}",
-                "timestamp": t.get("timestamp", ""),
-            }
-            if filter_fn is None or filter_fn(entry):
-                entries.append(entry)
-        return entries[-limit:] if limit > 0 else []
-
-    def all_entries(self) -> list[dict]:
-        with self._brain.lock:
-            n = len(self._turns)
-        return self.query(limit=n)
-
     def count(self) -> int:
         with self._brain.lock:
-            return len(self._turns)
+            return len(self._entries)
