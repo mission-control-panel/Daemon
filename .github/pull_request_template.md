@@ -24,6 +24,12 @@
 - External/hardware/manual checks NOT RUN with reproducible next action:
 - Rollback/revert or migration backout:
 
+## Structured handoff
+
+Copy the block from `.agent/handoff-template.yaml` (head SHA, changed files,
+checks with PASS/FAIL/NOT RUN + exits, not-run reasons, risks, rollback,
+next owner) and fill it in above/below. No evidence = no merge.
+
 ## Reviewer and merge gate
 
 - [ ] Worker posted REVIEW HANDOFF in issue and changed role from `worker` to `chief`.

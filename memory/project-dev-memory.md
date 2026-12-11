@@ -4,6 +4,40 @@
 
 - User reported "settings is not opening". Root cause: pre-PR44 code called the `current_mode` property as a method in `_open_settings`, crashing Settings on open. PR #44 fixed it; the current instance then logged `Capability settings updated by user` at 11:07:51 — Settings opens and saves. Closed as TODO item 0 (see `TODO.md`).
 
+## 2026-12-11 — Agents P1/P2 Completion (branch task-agents-slim-p0)
+
+- **Generated tables + drift gate:** `scripts/generate_agent_docs.py` renders
+  `docs/generated/agent-tables.md` from live code (30 MCP tools + gates from
+  `CONSENT_TOOL_MAP`/`FEATURE_TOOL_MAP`, src/test counts). `--check` exits 1 on
+  drift; `tests/test_agent_docs.py` enforces it in the suite.
+- **Structured handoff:** `.agent/handoff-template.yaml` + pointer in PR
+  template (head SHA, checks PASS/FAIL/NOT RUN + exits, not-run, risks, rollback).
+- **Single ledger:** `docs/PROGRESS_LEDGER.md` is now a stub → this file;
+  pre-merge ledger archived at `docs/archive/PROGRESS_LEDGER-full-2026-12-11.md`.
+- **P2 scripts:** `agent_status.ps1` (live PASS/FAIL: branch, :4097 health,
+  :4096, config, drift — verified exit 0), `agent_handoff.ps1` (chief/worker
+  label switch, dry-run default, read-back; dry-run verified on #37 chief→worker,
+  -Apply NOT RUN), `smoke_packed.ps1` (packaged boot+health).
+- **Packaging:** real `build.ps1` run PASSED (exit 0, `dist/Daemon/Daemon.exe`
+  26.7 MB). Packaged smoke BLOCKED (exit 2) — source instance owns :4097;
+  stop the running app, then `scripts/smoke_packed.ps1`.
+- **Always-on skills:** `AGENTS.md` now mandates Superpowers (skill-first),
+  Ponytail, and Caveman Full on every session/task by default (user directive).
+- **Graphify:** `graphify update .` rebuilt (4168 nodes / 7062 edges); query verified.
+- Suite after P1/P2: 921 passed, 2 skipped, 35.97s.
+
+## 2026-12-11 — Agents P0 Optimization (branch task-agents-slim-p0)
+
+- `AGENTS.md` slimmed 867 → 108 lines (always-loaded router: hard invariants +
+  governance summary + deep-reference index). Full pre-slim text archived
+  verbatim at `docs/archive/AGENTS-full-2026-12-11.md` — load sections on demand.
+- Added `.agent/manifest.yaml`: canonical commands (test-fast/full, run, health,
+  build, graphify, sync-skills), ports 4096/4097, invariants.
+- Stubs `GEMINI.md` / `.opencode.md` / `.hermes.md` /
+  `.github/copilot-instructions.md` unified to one generated discovery stub.
+- `build.ps1` now delegates to `daemon.spec` (single source; `assets/` exists
+  and its template is runtime-required by `src/config.py`).
+
 ## 2026-12-11 — Legacy Cleanup + Audit TODO (branch task-8-legacy-cleanup)
 
 - `{pet_id}` path templates formatted at PetWindow call sites (brain + response
