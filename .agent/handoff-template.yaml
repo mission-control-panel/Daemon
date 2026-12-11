@@ -1,0 +1,25 @@
+# Structured agent handoff — copy into the PR/issue comment.
+# One block per handoff. A claim without evidence does not count:
+# every PASS needs a command + exit; everything else is NOT RUN with a reason.
+handoff:
+  head_sha: ""            # exact commit/PR head this evidence belongs to
+  branch: ""              # e.g. task-123-slug
+  role: ""                # worker | chief
+  issue: ""               # Refs #NNN
+
+changed_files: []         # paths, one per line/item
+
+checks:
+  - name: ""              # e.g. "py -m pytest tests/ -v"
+    result: "PASS"        # PASS | FAIL | NOT RUN | BLOCKED
+    exit_code: null
+    evidence: ""          # output tail, artifact/CI URL, screenshot, log path
+
+not_run:
+  - item: ""
+    reason: ""
+    follow_up: ""
+
+risks: []                 # data-loss, security/consent, compat, packaging
+rollback: ""              # revert commit/PR, config restore, migration backout
+next_owner: ""            # chief | worker | human
