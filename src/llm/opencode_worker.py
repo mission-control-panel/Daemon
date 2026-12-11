@@ -414,6 +414,8 @@ class OpencodeWorker(QThread):
             )
         latest = assistants[-1]
         complete = bool(isinstance(latest.get("time"), dict) and latest["time"].get("completed"))
+        if complete and latest.get("error"):
+            logger.debug("assistant turn error: %s", str(latest["error"])[:300])
         return "".join(chunks), complete
 
     def _post_message_streaming(self, session_id: str, payload_text: str) -> str:

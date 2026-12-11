@@ -124,6 +124,7 @@ class DaemonMetrics:
 
     def __init__(self, registry: Optional["CollectorRegistry"] = None):
         self._registry = registry or CollectorRegistry()
+        self._started_at = time.time()
 
         # System metrics
         self.uptime_seconds = Gauge(
@@ -300,6 +301,7 @@ class DaemonMetrics:
 
     def metrics_endpoint(self) -> bytes:
         """Generate Prometheus metrics output for /metrics endpoint."""
+        self.uptime_seconds.set(time.time() - self._started_at)
         return generate_latest(self._registry)
 
 
@@ -618,6 +620,24 @@ def update_memory_facts(count: int) -> None:
     """Update memory facts count."""
     if _metrics:
         _metrics.memory_facts_total.set(count)
+
+
+def refresh_live_gauges(apm=None, fsm_state=None, thought_pool_total=None) -> None:
+    """Refresh scrape-time gauges from a live activity snapshot.
+
+    The /metrics route calls this with the PetWindow snapshot so gauges are
+    never stale zeros between scattered record_* call sites.
+    """
+    if not _metrics:
+        return
+    if apm is not None:
+        _metrics.current_apm.set(apm)
+    if fsm_state:
+        for state in ["IDLE", "SLEEP", "PERIMETER", "CHASE", "HYPER", "THINKING", "AUTONOMOUS_THINKING",
+                      "CELEBRATE", "DEVASTATED", "DRAGGED", "FALLING", "SHAKING", "BOUNCING", "SPINNING", "LOOK_AWAY"]:
+            _metrics.fsm_state.labels(state=state).set(1 if state == fsm_state else 0)
+    if thought_pool_total is not None:
+        _metrics.thought_pool_size.labels(type="total").set(thought_pool_total)
 
 
 def update_thought_pool_size(pool_type: str, size: int) -> None:

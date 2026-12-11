@@ -143,5 +143,28 @@ def test_metrics_class_with_prometheus():
     pytest.skip("Requires module-level import patching, tested via integration")
 
 
+def test_metrics_endpoint_reports_real_uptime():
+    """Regression: daemon_uptime_seconds was always 0.0 (update_uptime had no
+    production callers). metrics_endpoint must self-refresh from start time."""
+    m = obs.DaemonMetrics()
+    m._started_at = time.time() - 5
+    out = m.metrics_endpoint().decode()
+    assert "daemon_uptime_seconds 5." in out
+
+
+def test_refresh_live_gauges_sets_snapshot_values():
+    """Scrape-time refresh drives APM/FSM/thought-pool gauges from a snapshot."""
+    m = obs.DaemonMetrics()
+    prev, obs._metrics = obs._metrics, m
+    try:
+        obs.refresh_live_gauges(apm=77, fsm_state="CHASE", thought_pool_total=9)
+    finally:
+        obs._metrics = prev
+    out = m.metrics_endpoint().decode()
+    assert "daemon_current_apm 77.0" in out
+    assert 'daemon_fsm_state{state="CHASE"} 1.0' in out
+    assert 'daemon_thought_pool_size{type="total"} 9.0' in out
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
