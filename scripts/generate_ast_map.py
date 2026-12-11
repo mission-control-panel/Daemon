@@ -79,7 +79,8 @@ def generate_codebase_map(src_root: str, output_path: str, force: bool = False) 
     ]
 
     # shortcut: mtime-only freshness — misses deleted inputs and edits that
-    # preserve mtime; upgrade to a content hash if stale maps ever bite.
+    # preserve mtime (incl. equal-mtime edits and corrupt-but-newer outputs);
+    # upgrade to a content hash if stale maps ever bite.
     if not force and Path(output_path).is_file():
         try:
             output_mtime = Path(output_path).stat().st_mtime

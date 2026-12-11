@@ -127,7 +127,9 @@ def _pid_image_name(pid: str) -> Optional[str]:
         row = next(csv.reader([stdout.splitlines()[0]]))
     except Exception:
         return None
-    return row[0].strip() if row else None
+    if not row or len(row) < 2 or row[1].strip() != str(pid).strip():
+        return None
+    return row[0].strip()
 
 
 def _kill_process_on_port(host: str, port: int) -> bool:
