@@ -18,7 +18,7 @@
   (7 must-fix incl. BrainStore save race, MCP ungated mutating tools, prompt
   injection escaping, path-prefix escape, serve-manager kill-anything, broken
   `query_memory` history branch, shutdown flush ordering). Work after this goal.
-- Suite: 917 passed, 2 skipped, ~40s.
+- Suite: 919 passed, 2 skipped, ~34s.
 
 ## 2026-12-11 — Settings Audit Fixes (branch task-7-settings-audit-fixes)
 
