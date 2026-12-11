@@ -62,6 +62,7 @@ graphify-out/
 
 # Local generation and model-training outputs
 /thoughts*.txt
+/thoughts*.json
 /generated_thoughts.json
 /kaggle-output-download.txt
 /kaggle-output/
