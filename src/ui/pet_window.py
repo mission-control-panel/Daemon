@@ -995,13 +995,16 @@ class PetWindow(QWidget):
         if hasattr(self, '_response_manager') and self._response_manager:
             if hasattr(self._response_manager, 'stop'):
                 self._response_manager.stop()
-        # Flush LAST: every worker above is aborted/joined first, so no
-        # in-flight response can mutate memory/history/diary after the
-        # flush and be lost (clean quit previously masked this via
-        # daemon.py's later unconditional save).
+        # Flush LAST: summary, opencode, refill, zombie, and code-analysis
+        # workers above are aborted and waited (MCP server is stopped and
+        # waited), so they cannot mutate memory/history/diary after the
+        # flush. Event/TTS/APM/typing-buffer workers and the response
+        # manager are stop()-only here — signalled, not joined — so the
+        # flush remains last with daemon.py's exit save as backstop.
         if hasattr(self, '_write_coalescer') and self._write_coalescer:
             self._write_coalescer.stop()
             self._write_coalescer.flush()
+        self._close_opencode_session()
         # Quit the application
         from PyQt6.QtWidgets import QApplication
         QApplication.quit()
@@ -1244,6 +1247,7 @@ class PetWindow(QWidget):
                 "allow_mouse_interference": False,
                 "allow_window_management": False,
                 "allow_keyboard_injection": False,
+                "allow_log_level_change": False,
             }.items()
         }
         self._saved_features = {
@@ -2724,7 +2728,10 @@ class PetWindow(QWidget):
                 "He tried to explain his 'ODSD' today. I think he meant OCD and ADHD.",
             ]
             for entry in _seed_diary_entries:
-                self._diary_store.add_diary_entry(entry, int(time.time()))
+                # Route through _add_diary_entry so the diary is marked
+                # dirty for the coalescer flush (direct add was skipped
+                # on shutdown; same precedent as :918-921).
+                self._add_diary_entry(entry)
             logger.info("Diary seeded (%d entries)", len(_seed_diary_entries))
         self._refresh_rag_records()
     def _build_context_snapshot(self) -> dict:
@@ -3316,6 +3323,10 @@ class PetWindow(QWidget):
                 self._write_coalescer.flush()
             except Exception as e:
                 logger.warning("crash-recovery flush failed (ignored): %s", e)
+            try:
+                self._close_opencode_session()
+            except Exception as e:
+                logger.warning("crash-recovery session close failed (ignored): %s", e)
             existing(exc_type, exc_value, exc_tb)
 
         sys.excepthook = _hook

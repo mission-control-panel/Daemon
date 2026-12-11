@@ -177,8 +177,10 @@ class MCPServerThread(QThread):
         app = _create_fastmcp_app(self)
         self._server = app
         import uvicorn
+        # log_config=None: windowed exe has sys.stdout=None; uvicorn's default
+        # dictConfig (ext://sys.stdout) raises ValueError there. Daemon owns logging.
         config = uvicorn.Config(
-            app.sse_app(), host="127.0.0.1", port=4097, log_level="error"
+            app.sse_app(), host="127.0.0.1", port=4097, log_level="error", log_config=None
         )
         self._uvicorn_server = uvicorn.Server(config)
         try:

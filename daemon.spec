@@ -5,7 +5,7 @@ a = Analysis(
     ['daemon.py'],
     pathex=[],
     binaries=[],
-    datas=[('assets', 'assets'), ('src', 'src')],
+    datas=[('assets', 'assets'), ('src', 'src'), ('data/brain_schema.json', 'data')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

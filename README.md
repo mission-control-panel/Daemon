@@ -331,7 +331,7 @@ When wander timer fires from IDLE, the pet enters PERIMETER state (not random wa
 | `src/pet_window.py` | `PetWindow(QWidget)` — FSM timer, physics, drag, input, all wiring (1190 lines) |
 | `src/click_through.py` | `ClickThroughManager` — Win32 `WS_EX_TRANSPARENT` toggle, 50ms poll |
 | `src/apm_worker.py` | `APMWorker(QThread)` — pynput keyboard+mouse listeners, rolling 60s APM |
-| `src/typing_buffer.py` | `TypingBuffer` — pynput keystroke capture, deque ring buffer |
+| `src/system/typing_buffer.py` | `TypingBuffer` — pynput keystroke capture, deque ring buffer |
 | `src/opencode_worker.py` | `OpencodeWorker(QThread)` — HTTP API, `inject_context` (noReply), `send_trigger`, JSON parsing |
 | `src/context_manager.py` | `ContextManager` — `inject_full()` / `inject_delta()` / `build_trigger()` / heartbeat |
 | `src/response_manager.py` | `AutonomousResponseManager` — single ThoughtPool with type filtering, spatial TTL, priority decay |
@@ -346,7 +346,7 @@ When wander timer fires from IDLE, the pet enters PERIMETER state (not random wa
 | `src/opencode_serve_manager.py` | Auto-spawn `opencode serve` on boot, port-bound detection |
 | `src/tts_worker.py` | `TTSWorker(QThread)` — edge-tts + pyttsx3 + pydub pitch shift + winsound playback |
 | `src/settings_dialog.py` | `SettingsDialog(QDialog)` — size/opacity/speed sliders + voice toggle |
-| `src/active_window.py` | `get_active_window_title()` — Win32 `GetForegroundWindow` |
+| `src/system/active_window.py` | `get_active_window_title()` — Win32 `GetForegroundWindow` |
 | `src/logging_setup.py` | Unified stdlib logging with `RotatingFileHandler` |
 
 | `.opencode/skills/kenny/SKILL.md` | Full Kenny persona + action matrix + output contract (loaded natively by OpenCode) |
@@ -474,7 +474,7 @@ pytest               # Test runner
 py -m pytest tests/ -v
 ```
 
-990 passed, 2 skipped in 31.5s across 106 test files.
+1011 passed, 2 skipped in 37.1s across 106 test files.
 
 ---
 

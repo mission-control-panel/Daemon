@@ -56,17 +56,21 @@ class BrainStore:
         data = None
         if main_path.exists():
             try:
-                data = json.loads(main_path.read_text(encoding="utf-8"))
-            except Exception:
-                pass
-                
-        if data is None and bak_path.exists():
-            try:
-                data = json.loads(bak_path.read_text(encoding="utf-8"))
+                parsed = json.loads(main_path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    data = parsed
             except Exception:
                 pass
 
-        if data:
+        if data is None and bak_path.exists():
+            try:
+                parsed = json.loads(bak_path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    data = parsed
+            except Exception:
+                pass
+
+        if isinstance(data, dict):
             self.facts = data.get("facts", {})
             self.diary = data.get("diary", [])
             self.diary_synced = data.get("diary_synced", 0)
@@ -74,7 +78,7 @@ class BrainStore:
 
     def _update_bak(self) -> None:
         # Best-effort, never fatal to save(): refresh .bak from current main
-        # only if main parses as valid JSON (a corrupt main must not destroy
+        # only if main parses as a valid brain dict (a corrupt main must not destroy
         # the last-good .bak), via unique tmp + fsync + os.replace so .bak
         # is never truncated in place.
         bak_path = self._path + ".bak"
@@ -84,7 +88,9 @@ class BrainStore:
                 return
             raw = Path(self._path).read_bytes()
             try:
-                json.loads(raw.decode("utf-8"))
+                parsed = json.loads(raw.decode("utf-8"))
+                if not isinstance(parsed, dict):
+                    raise ValueError("main is not a brain dict")
             except (ValueError, UnicodeDecodeError):
                 logger.warning(
                     "BrainStore main corrupt, preserving existing .bak: %s",

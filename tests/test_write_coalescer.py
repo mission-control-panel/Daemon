@@ -160,6 +160,26 @@ def test_flush_keeps_flag_on_failure(qapp, tmp_path):
     assert c._dirty["memory"]
 
 
+def test_flush_stays_dirty_when_marked_dirty_during_save(qapp, tmp_path):
+    mem = MagicMock()
+    c = _make_coalescer(tmp_path, memory=mem)
+    calls = []
+
+    def hook():
+        calls.append(1)
+        if len(calls) == 1:
+            c.mark_dirty("memory")
+        return True
+
+    mem.save.side_effect = hook
+    c.mark_dirty("memory")
+    c.flush()
+    assert c._dirty["memory"]  # marked during save -> generation moved
+    c.flush()
+    assert mem.save.call_count == 2
+    assert not c._dirty["memory"]
+
+
 def test_flush_keeps_flag_when_save_returns_false_then_clears_on_retry(qapp, tmp_path):
     mem = MagicMock()
     mem.save.side_effect = [False, True]

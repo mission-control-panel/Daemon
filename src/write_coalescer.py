@@ -41,16 +41,19 @@ class WriteCoalescer:
             "diary": False,
             "response_cache": False,
         }
+        self._generation: dict[str, int] = {kind: 0 for kind in self._dirty}
 
     def mark_dirty(self, kind: str) -> None:
         if kind not in self._dirty:
             return
         self._dirty[kind] = True
+        self._generation[kind] += 1
 
     def flush(self) -> None:
         for kind in ("memory", "history", "diary", "response_cache"):
             if not self._dirty.get(kind):
                 continue
+            generation = self._generation.get(kind, 0)
             try:
                 if kind == "memory":
                     result = self._memory.save()
@@ -69,7 +72,10 @@ class WriteCoalescer:
                     f"[WriteCoalescer] {kind} flush failed: save returned False"
                 )
                 continue
-            self._dirty[kind] = False
+            # A mark_dirty during save bumped the generation; that newer
+            # state was not necessarily saved, so stay dirty for next flush.
+            if self._generation.get(kind, 0) == generation:
+                self._dirty[kind] = False
 
     def _flush_diary(self):
         if self._diary_store is None:

@@ -406,6 +406,15 @@ def test_kill_process_on_port_skips_foreign_owner():
     assert _taskkill_cmds(calls) == []
 
 
+def test_kill_process_on_port_skips_notopencode_owner():
+    from src.opencode_serve_manager import _kill_process_on_port
+    run, calls = _fake_run_factory(
+        tasklist_stdout='"notopencode.exe","4242","Console","1","12,000 K"\n')
+    with patch("src.opencode_serve_manager.subprocess.run", side_effect=run):
+        assert _kill_process_on_port("127.0.0.1", 4096) is False
+    assert _taskkill_cmds(calls) == []
+
+
 def test_kill_process_on_port_skips_when_tasklist_empty_or_errors():
     from src.opencode_serve_manager import _kill_process_on_port
     for run, _calls in (
