@@ -42,13 +42,40 @@ def test_query_memory_type_diary():
     assert len(entries) == 1
 
 
-def test_query_memory_type_history():
-    hist = MagicMock()
-    hist.get_entries.return_value = [{"id": "0", "content": "user: hi", "timestamp": ""}]
+def test_query_memory_type_history(tmp_path):
+    from src.history import History
+    hist = History(path=str(tmp_path / "hist.json"))
+    hist.add_entry("hello there", "hi back", "idle")
+    hist.add_entry("how are you", "doing well", "wander")
     thread = _make_thread(history=hist)
     result = _handle_query_memory(thread, "history", None, 20)
     entries = _parse_result(result)
+    assert len(entries) == 2
+    assert entries[0]["content"] == "User: hello there Daemon: hi back"
+    assert entries[1]["content"] == "User: how are you Daemon: doing well"
+    for entry in entries:
+        assert "timestamp" in entry
+        assert "user_input" in entry
+        assert "daemon_response" in entry
+        assert "action" in entry
+
+
+def test_query_memory_history_keyword_filter(tmp_path):
+    from src.history import History
+    hist = History(path=str(tmp_path / "hist.json"))
+    hist.add_entry("I love Python", "Great choice", "idle")
+    hist.add_entry("Tell me about cats", "Cats are independent", "idle")
+    thread = _make_thread(history=hist)
+    # Keyword matching user_input
+    result = _handle_query_memory(thread, "history", "python", 20)
+    entries = _parse_result(result)
     assert len(entries) == 1
+    assert "User: I love Python" in entries[0]["content"]
+    # Keyword matching daemon_response
+    result = _handle_query_memory(thread, "history", "independent", 20)
+    entries = _parse_result(result)
+    assert len(entries) == 1
+    assert "Daemon: Cats are independent" in entries[0]["content"]
 
 
 def test_query_memory_invalid_type_returns_error():

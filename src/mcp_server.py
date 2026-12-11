@@ -744,11 +744,18 @@ def _handle_query_memory(server_thread, type: str, keyword: str, limit: int) -> 
             filtered = all_items
         entries = filtered[:limit]
     elif store_type == "history":
-        all_items = backend.get_entries()
+        mapped = []
+        for item in backend.get_all():
+            entry = dict(item)
+            entry["content"] = (
+                f"User: {item.get('user_input') or ''} "
+                f"Daemon: {item.get('daemon_response') or ''}"
+            )
+            mapped.append(entry)
         if keyword:
-            filtered = [item for item in all_items if keyword in item.get("content", "").lower()]
+            filtered = [item for item in mapped if keyword in item["content"].lower()]
         else:
-            filtered = all_items
+            filtered = mapped
         entries = filtered[:limit]
 
     return {"content": [{"type": "text", "text": json.dumps(entries, indent=2)}]}
