@@ -89,6 +89,12 @@ class Memory(StorageBackend):
             self._dispatch_save(coalescer)
         return result
 
+    def clear(self, coalescer: "WriteCoalescer | None" = None) -> None:
+        with self._brain.lock:
+            with self._lock:
+                self._facts.clear()
+        self._dispatch_save(coalescer)
+
     def get_all(self) -> dict[str, str]:
         with self._brain.lock:
             with self._lock:

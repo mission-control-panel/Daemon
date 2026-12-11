@@ -1,0 +1,36 @@
+# Historical findings only (fingerprints = commit:file:rule:line).
+# Triaged 2026-12-12: 1 distinct GCP/Firebase API key (AIza..., 39ch, 9 commits in
+# data/daemon_config.json) + 4 distinct sk- provider keys (3 in historical
+# daemon_config.json, 1 in deleted fine_tuning/soup/generate_dataset.py).
+# Current HEAD + assets/daemon_config_template.json verified clean (0 tokens);
+# src/config.py strips credential-shaped fields at load, so recurrence is blocked.
+# REQUIRED HUMAN ACTION: rotate/revoke all 5 distinct keys in their provider
+# consoles and restrict the GCP key. Until rotated, treat history as leaked --
+# .gitleaksignore only silences CI for already-published history, it does not
+# make the keys safe. New findings on new commits still fail the scan.
+05d9c31800e3b27611ce7c4a18c11bf169462651:data/daemon_config.json:generic-api-key:12
+0b6f6ea1d21245852d430e72505f76f3f2004bd6:data/daemon_config.json:gcp-api-key:56
+0b6f6ea1d21245852d430e72505f76f3f2004bd6:data/daemon_config.json:generic-api-key:10
+0b6f6ea1d21245852d430e72505f76f3f2004bd6:data/daemon_config.json:generic-api-key:12
+4061268760094ab533868f4a53457fd4214cbe52:data/daemon_config.json:gcp-api-key:44
+43f6400bd0b9edfcc507b7dfe0a8beacda5ab535:data/daemon_config.json:generic-api-key:11
+5f30de153c9aeffc71a3d3f397cb0c2dadddcb28:data/daemon_config.json:generic-api-key:11
+69f15495e86cd08a664bd2e92ae38a704ee12368:data/daemon_config.json:gcp-api-key:50
+732020f61575910b79f6e4006478353c922260a4:data/daemon_config.json:generic-api-key:11
+74597d2af86861a67c42c3d857fac8ecdc731982:data/daemon_config.json:generic-api-key:10
+745e43429c6b7583189f7409bcc0ca847ed677fc:data/daemon_config.json:gcp-api-key:36
+7a77a3d7c694097e1da86f10ac8884a0cebfbaed:fine_tuning/soup/generate_dataset.py:generic-api-key:520
+7a77a3d7c694097e1da86f10ac8884a0cebfbaed:fine_tuning/soup/generate_dataset.py:generic-api-key:70
+8e2b451d0376a5ee4b04ac2b271942f0518ae8f1:data/daemon_config.json:gcp-api-key:56
+8e2b451d0376a5ee4b04ac2b271942f0518ae8f1:data/daemon_config.json:generic-api-key:10
+8e2b451d0376a5ee4b04ac2b271942f0518ae8f1:data/daemon_config.json:generic-api-key:12
+a8c5f4c901c102051315dc2c3bef20379d1a03d2:data/daemon_config.json:gcp-api-key:56
+a8c5f4c901c102051315dc2c3bef20379d1a03d2:data/daemon_config.json:generic-api-key:10
+a8c5f4c901c102051315dc2c3bef20379d1a03d2:data/daemon_config.json:generic-api-key:12
+aad2c22564e72f55077e699ce40a804d57d52fcc:data/daemon_config.json:gcp-api-key:56
+aad2c22564e72f55077e699ce40a804d57d52fcc:data/daemon_config.json:generic-api-key:10
+aad2c22564e72f55077e699ce40a804d57d52fcc:data/daemon_config.json:generic-api-key:12
+adf0a6d04dd4dc462caf94c736be25ecc8fd04b6:data/daemon_config.json:generic-api-key:7
+e89ffa2ff732d2b4109fdbba0823e009ce312c9b:data/daemon_config.json:gcp-api-key:54
+fa64ba33464bae80b63f2c64cf1a5725a6a438af:data/daemon_config.json:gcp-api-key:50
+fa64ba33464bae80b63f2c64cf1a5725a6a438af:data/daemon_config.json:generic-api-key:10

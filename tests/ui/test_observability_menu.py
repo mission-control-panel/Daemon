@@ -7,7 +7,7 @@ def test_context_menu_exposes_observability_links(qapp):
     menu = PetContextMenu()
     observability = next(
         action.menu() for action in menu.actions()
-        if action.menu() is not None and action.text().startswith("📊 Observability")
+        if action.menu() is not None and action.text().startswith("Observability")
     )
 
     emitted = []

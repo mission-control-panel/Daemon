@@ -100,6 +100,57 @@ class TestSettingsDialog:
         assert dialog.get_values()["feature_code_intelligence"] is False
         assert dialog._tabs.tabText(3) == "Capabilities"
 
+    def test_dialog_resizable_with_minimum_size(self, app):
+        dialog = SettingsDialog()
+        assert dialog.minimumWidth() >= 500
+        assert dialog.maximumWidth() > 10000  # not fixed-size
+
+    def test_capabilities_tab_is_scrollable(self, app):
+        from PyQt6.QtWidgets import QScrollArea
+        dialog = SettingsDialog()
+        assert dialog.findChildren(QScrollArea)
+
+    def test_apply_button_present(self, app):
+        from PyQt6.QtWidgets import QDialogButtonBox
+        dialog = SettingsDialog()
+        boxes = dialog.findChildren(QDialogButtonBox)
+        assert boxes and any(
+            b.standardButtons() & QDialogButtonBox.StandardButton.Apply for b in boxes
+        )
+
+    def test_slider_helpers_merged_and_chattiness_label_wide_enough(self, app):
+        from PyQt6.QtWidgets import QLabel
+        dialog = SettingsDialog()
+        assert not hasattr(dialog, "_make_rate_row")
+        assert not hasattr(dialog, "_make_chattiness_row")
+        labels = [l for l in dialog.findChildren(QLabel) if l.buddy() is dialog._chattiness_slider]
+        assert labels and labels[0].width() >= 70
+
+    def test_sliders_have_buddies_and_tooltips(self, app):
+        from PyQt6.QtWidgets import QLabel
+        dialog = SettingsDialog()
+        for slider in (dialog._size_slider, dialog._opacity_slider, dialog._speed_slider,
+                       dialog._rate_slider, dialog._volume_slider, dialog._chattiness_slider):
+            assert slider.toolTip()
+            assert any(l.buddy() is slider for l in dialog.findChildren(QLabel))
+        assert dialog._cb_keyboard_injection.toolTip()
+
+    def test_accent_color_constant_applied(self, app):
+        from PyQt6.QtWidgets import QLabel
+        from src.ui.settings_dialog import ACCENT_COLOR
+        dialog = SettingsDialog()
+        assert any(ACCENT_COLOR in (l.styleSheet() or "") for l in dialog.findChildren(QLabel))
+
+    def test_ollama_probe_skipped_when_opencode_selected(self, app, monkeypatch):
+        import time
+        calls = []
+        monkeypatch.setattr("src.ui.settings_dialog.requests.get",
+                            lambda *a, **k: calls.append(a))
+        dialog = SettingsDialog()  # opencode is default provider
+        dialog._refresh_ollama_models()
+        time.sleep(0.3)
+        assert calls == []
+
     def test_voice_combo_usable_before_sapi_load(self, app):
         # TODO 26: SAPI voices load in background; combo must be usable
         # (Edge voice present) immediately at construction.

@@ -12,7 +12,7 @@ import time
 import warnings
 from datetime import datetime
 from pathlib import Path
-from PyQt6.QtWidgets import QWidget, QApplication, QLineEdit, QSystemTrayIcon, QMenu, QDialog
+from PyQt6.QtWidgets import QWidget, QApplication, QLineEdit, QSystemTrayIcon, QDialog
 from PyQt6.QtCore import Qt, QTimer, QPoint, QRect, QEvent, QThread, pyqtSlot
 from PyQt6.QtGui import QPainter, QPixmap, QIcon, QColor
 
@@ -217,6 +217,7 @@ class PetWindow(QWidget):
         self._context_menu.signals.mute_toggle.connect(self._on_mute_toggle)
         self._context_menu.signals.wipe_memory.connect(self._on_wipe_memory)
         self._context_menu.signals.observability_requested.connect(self._open_observability_url)
+        self._context_menu.signals.talk_requested.connect(self._on_talk_requested)
 
         self._apm_worker = APMWorker()
         self._apm_worker.apm_updated.connect(self._on_apm_updated)
@@ -1173,12 +1174,13 @@ class PetWindow(QWidget):
         tray = QSystemTrayIcon(icon, self)
         tray.setToolTip("Daemon")
 
-        tray_menu = QMenu()
-        tray_menu.addAction("Restore", self.show)
-        tray_menu.addSeparator()
-        tray_menu.addAction("Settings...", self._open_settings)
-        tray_menu.addAction("Quit", self._force_quit_app)
-        tray.setContextMenu(tray_menu)
+        # One menu for pet + tray (was a stripped duplicate). "Show Pet" is
+        # only meaningful from the tray, so insert it here at build time.
+        if not any(a.text() == "Show Pet" for a in self._context_menu.actions()):
+            show_action = self._context_menu.addAction("Show Pet", self.show)
+            self._context_menu.removeAction(show_action)
+            self._context_menu.insertAction(self._context_menu.actions()[0], show_action)
+        tray.setContextMenu(self._context_menu)
         tray.activated.connect(self._on_tray_activated)
         return tray
 
@@ -1852,6 +1854,15 @@ class PetWindow(QWidget):
         if pet_rect.contains(local):
             self._show_input_field()
 
+    def _on_talk_requested(self) -> None:
+        # Mirror the double-click gate: no input while disabled or thinking.
+        if not self._opencode_enabled:
+            return
+        if self._fsm.current_state == PetState.THINKING:
+            return
+        self.show()
+        self._show_input_field()
+
     def _show_input_field(self) -> None:
         field_x = self._compute_input_field_x()
         field_y = self._pet_y - INPUT_HEIGHT - INPUT_Y_OFFSET
@@ -2289,29 +2300,14 @@ class PetWindow(QWidget):
         from PyQt6.QtWidgets import QMessageBox
         
         resp = QMessageBox.warning(
-            self, "⚠️ LOBOTOMY WARNING", 
-            "Are you sure? This will wipe my entire brain!",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            self, "Lobotomy warning",
+            "Wipe memory, history, diary and thought pool? This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
         if resp != QMessageBox.StandardButton.Yes:
             return
-            
-        resp2 = QMessageBox.warning(
-            self, "⚠️ SERIOUSLY?", 
-            "I'm not kidding man! I'll forget everything! The G3, Earth, you... all of it! Are you absolutely sure?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-        )
-        if resp2 != QMessageBox.StandardButton.Yes:
-            return
-            
-        resp3 = QMessageBox.warning(
-            self, "⚠️ LAST CHANCE", 
-            "Look, if you click Yes, I'm gone. It's just empty static up there. Do it if you have to.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-        )
-        if resp3 != QMessageBox.StandardButton.Yes:
-            return
-            
+
         self._memory.clear()
         self._history.clear()
         self._diary_store.clear()
@@ -2320,15 +2316,34 @@ class PetWindow(QWidget):
         self._show_bubble("whoa... what... where am I? who are you?")
 
     def _open_observability_url(self, url: str) -> None:
-        """Open a local observability link from the context menu."""
-        from PyQt6.QtCore import QUrl
-        from PyQt6.QtGui import QDesktopServices
-
+        """Show a local observability endpoint in a dialog (was: raw text in browser)."""
         if not url.startswith(("http://127.0.0.1:", "http://localhost:")):
             logger.warning("Rejected non-local observability URL: %s", url)
             return
-        if not QDesktopServices.openUrl(QUrl(url)):
-            logger.warning("Could not open observability URL: %s", url)
+
+        def _fetch() -> None:
+            import urllib.request
+
+            try:
+                with urllib.request.urlopen(url, timeout=2) as resp:  # noqa: S310 - localhost-checked above
+                    body = resp.read().decode("utf-8", "replace")
+            except Exception as exc:
+                body = f"Could not fetch {url}: {exc}"
+            from PyQt6.QtCore import QMetaObject, Qt, Q_ARG
+
+            QMetaObject.invokeMethod(
+                self, "_show_observability_text", Qt.ConnectionType.QueuedConnection,
+                Q_ARG(str, url), Q_ARG(str, body),
+            )
+
+        threading.Thread(target=_fetch, daemon=True).start()
+
+    @pyqtSlot(str, str)
+    def _show_observability_text(self, url: str, body: str) -> None:
+        from .data_viewer_dialog import DataViewerDialog
+
+        self._observability_dialog = DataViewerDialog(title=f"Daemon: {url}", content=body, parent=self)
+        self._observability_dialog.show()
 
     def _rag_records(self) -> list[dict[str, Any]]:
         records = [
