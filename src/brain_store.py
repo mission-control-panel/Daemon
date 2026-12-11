@@ -2,7 +2,6 @@ import copy
 import json
 import logging
 import os
-import shutil
 import threading
 from pathlib import Path
 
@@ -62,6 +61,44 @@ class BrainStore:
             self.diary_synced = data.get("diary_synced", 0)
             self.history = data.get("history", [])
 
+    def _update_bak(self) -> None:
+        # Best-effort, never fatal to save(): refresh .bak from current main
+        # only if main parses as valid JSON (a corrupt main must not destroy
+        # the last-good .bak), via unique tmp + fsync + os.replace so .bak
+        # is never truncated in place.
+        bak_path = self._path + ".bak"
+        bak_tmp = None
+        try:
+            if not os.path.exists(self._path):
+                return
+            raw = Path(self._path).read_bytes()
+            try:
+                json.loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                logger.warning(
+                    "BrainStore main corrupt, preserving existing .bak: %s",
+                    self._path,
+                )
+                return
+            self._tmp_counter += 1
+            bak_tmp = (
+                f"{self._path}.bak.tmp.{os.getpid()}."
+                f"{threading.get_ident()}.{self._tmp_counter}"
+            )
+            with open(bak_tmp, "wb") as f:
+                f.write(raw)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(bak_tmp, bak_path)
+            bak_tmp = None
+        except OSError as e:
+            logger.warning("BrainStore backup failed: %s", e)
+            if bak_tmp is not None:
+                try:
+                    os.unlink(bak_tmp)
+                except OSError:
+                    pass
+
     def _fsync_dir(self) -> None:
         try:
             fd = os.open(Path(self._path).parent or ".", os.O_RDONLY)
@@ -95,13 +132,9 @@ class BrainStore:
                     json.dump(data, f)
                     f.flush()
                     os.fsync(f.fileno())
-                # Copy (never move) current main to .bak before replacing:
-                # main exists at every instant, .bak holds previous good.
-                if os.path.exists(self._path):
-                    try:
-                        shutil.copyfile(self._path, self._path + ".bak")
-                    except OSError as e:
-                        logger.warning("BrainStore backup failed: %s", e)
+                # Refresh .bak from current main before replacing it (never
+                # move main away): main exists at every instant.
+                self._update_bak()
                 os.replace(tmp_path, self._path)
                 tmp_path = None
                 self._fsync_dir()

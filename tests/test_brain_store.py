@@ -98,6 +98,48 @@ def test_bak_holds_previous_good_after_second_save(tmp_path):
     assert main["facts"] == {"x": "v2"}
 
 
+def test_save_with_corrupt_main_preserves_last_good_bak(tmp_path):
+    brain, path = _make_brain(tmp_path)
+    brain.facts["x"] = "v1"
+    assert brain.save() is True
+    assert brain.save() is True  # .bak now holds v1
+
+    # Main corrupt on disk (state _load recovers from via .bak); next save
+    # must not overwrite the good .bak with the corrupt main bytes.
+    Path(path).write_text("garbage{{{", encoding="utf-8")
+    brain.facts["x"] = "v2"
+    assert brain.save() is True
+
+    bak = json.loads(Path(path + ".bak").read_text(encoding="utf-8"))
+    assert bak["facts"] == {"x": "v1"}
+    main = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert main["facts"] == {"x": "v2"}
+
+
+def test_failed_bak_update_does_not_fail_save_or_destroy_bak(tmp_path):
+    brain, path = _make_brain(tmp_path)
+    brain.facts["x"] = "v1"
+    assert brain.save() is True
+    assert brain.save() is True  # .bak now holds v1
+
+    brain.facts["x"] = "v2"
+    real_replace = os.replace
+
+    def flaky_replace(src, dst, *args, **kwargs):
+        if dst == path + ".bak":
+            raise OSError("simulated bak replace failure")
+        return real_replace(src, dst, *args, **kwargs)
+
+    with patch("src.brain_store.os.replace", side_effect=flaky_replace):
+        assert brain.save() is True
+
+    main = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert main["facts"] == {"x": "v2"}
+    bak = json.loads(Path(path + ".bak").read_text(encoding="utf-8"))
+    assert bak["facts"] == {"x": "v1"}
+    assert not list(tmp_path.glob("*.bak.tmp.*"))
+
+
 def test_corrupt_main_falls_back_to_bak(tmp_path):
     brain, path = _make_brain(tmp_path)
     brain.facts["rescue"] = "me"
