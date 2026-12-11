@@ -60,7 +60,7 @@ Transparent always-on-top Windows desktop companion built with PyQt6. Named **Da
 **Python:** use `py` (not `python` or `python3`) — Windows py launcher
 **Tests:** `py -m pytest tests/ -v`
 **Stack:** Python 3.14, PyQt6, pynput, ctypes (Win32), requests, comtypes, Pillow, pyttsx3
-**Test count:** 917 passed, 2 skipped across 98 test files (per `memory/project-dev-memory.md`, 2026-12-11)
+**Test count:** 919 passed, 2 skipped across 98 test files (per `memory/project-dev-memory.md`, 2026-12-11)
 
 ## Package Architecture (Phase 1 — completed 2026-06-23)
 
