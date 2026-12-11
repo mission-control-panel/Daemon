@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
-from src.behavior_controller import BehaviorController
+from src.autonomy.behavior_controller import BehaviorController
 from src.events import EventBus, EventType
 from src.animator import Emotion
 from src.pet_fsm import PetState

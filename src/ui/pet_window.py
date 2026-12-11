@@ -511,7 +511,7 @@ class PetWindow(QWidget):
 
     def _get_logical_window_rect(self):
         try:
-            from src.active_window import get_window_rect
+            from src.system.active_window import get_window_rect
             r = get_window_rect(int(self.winId()))
             if r:
                 s = self._scale if hasattr(self, '_scale') and self._scale > 0 else 1.0
@@ -650,7 +650,7 @@ class PetWindow(QWidget):
             self.screen_time = {}
             self.screen_time_date = today
 
-        from src.active_window import get_active_window_title
+        from src.system.active_window import get_active_window_title
         window_title = get_active_window_title()
         if not window_title:
             return
@@ -915,9 +915,10 @@ class PetWindow(QWidget):
                 summary = worker._last_raw_response.strip()[:500]
 
         if summary:
-            # Save to DiaryStore
+            # Route through _add_diary_entry so the diary is marked dirty
+            # for the coalescer flush (direct add was skipped on shutdown).
             if hasattr(self, '_diary_store'):
-                self._diary_store.add_diary_entry(summary, int(time.time()))
+                self._add_diary_entry(summary)
             logger.info("Session summarized and saved.")
         else:
             logger.debug("Summary: no usable content from response")
@@ -959,10 +960,6 @@ class PetWindow(QWidget):
             self._apm_worker.stop()
         if hasattr(self, '_typing_buffer') and self._typing_buffer:
             self._typing_buffer.stop()
-        # Flush and stop write coalescer
-        if hasattr(self, '_write_coalescer') and self._write_coalescer:
-            self._write_coalescer.stop()
-            self._write_coalescer.flush()
         # Abort active opencode worker
         if getattr(self, '_opencode_worker', None) is not None:
             worker = self._opencode_worker
@@ -998,6 +995,13 @@ class PetWindow(QWidget):
         if hasattr(self, '_response_manager') and self._response_manager:
             if hasattr(self._response_manager, 'stop'):
                 self._response_manager.stop()
+        # Flush LAST: every worker above is aborted/joined first, so no
+        # in-flight response can mutate memory/history/diary after the
+        # flush and be lost (clean quit previously masked this via
+        # daemon.py's later unconditional save).
+        if hasattr(self, '_write_coalescer') and self._write_coalescer:
+            self._write_coalescer.stop()
+            self._write_coalescer.flush()
         # Quit the application
         from PyQt6.QtWidgets import QApplication
         QApplication.quit()
@@ -1096,7 +1100,7 @@ class PetWindow(QWidget):
                 pass
         # Cleanup UIA COM
         try:
-            from src.screen_reader import _cleanup_uia
+            from src.system.screen_reader import _cleanup_uia
             _cleanup_uia()
         except Exception:
             pass
@@ -1856,16 +1860,19 @@ class PetWindow(QWidget):
 
         if text.startswith("!remember "):
             parts = text[10:].strip()
+            key = value = ""
             if ":" in parts:
-                key, value = parts.split(":", 1)
-                self._memory.remember(key.strip(), value.strip())
+                key, value = (p.strip() for p in parts.split(":", 1))
+            if key and value:
+                self._memory.remember(key, value)
                 self._refresh_rag_records()
-                self._show_bubble(f"Alright, alright... I'll remember: {key.strip()}! Don't make me forget, man!")
+                self._show_bubble(f"Alright, alright... I'll remember: {key}! Don't make me forget, man!")
             else:
                 self._show_bubble("Oh geez... usage is !remember key: value. Get it right, dude!")
             return
-        if text.startswith("!forget"):
-            key = text[7:].strip()
+        forget_match = re.match(r"^!forget(?:\s+(.*))?$", text)
+        if forget_match:
+            key = (forget_match.group(1) or "").strip()
             if self._memory.forget(key):
                 self._refresh_rag_records()
                 self._show_bubble(f"Oh man... I forgot: {key}. It's gone forever!")
@@ -2432,7 +2439,7 @@ class PetWindow(QWidget):
     def _dispatch_multiplexed(self, modes: list[str]) -> None:
         ide_slug = ""
         if self._ide_mode:
-            from src.active_window import normalize_window_title, get_active_window_title
+            from src.system.active_window import normalize_window_title, get_active_window_title
             ide_slug = normalize_window_title(get_active_window_title())
 
         base = self._context_manager.build_autonomous_trigger(
@@ -2756,7 +2763,7 @@ class PetWindow(QWidget):
         # Compute IDE context slug if pet is in IDE mode
         ide_slug = ""
         if self._ide_mode:
-            from src.active_window import normalize_window_title, get_active_window_title
+            from src.system.active_window import normalize_window_title, get_active_window_title
             ide_slug = normalize_window_title(get_active_window_title())
 
         if is_autonomous:

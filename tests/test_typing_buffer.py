@@ -14,7 +14,7 @@ from pynput.keyboard import Key, KeyCode
 
 
 def _make_buffer():
-    from src.typing_buffer import TypingBuffer
+    from src.system.typing_buffer import TypingBuffer
     return TypingBuffer()
 
 

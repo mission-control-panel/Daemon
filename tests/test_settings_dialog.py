@@ -1,7 +1,7 @@
 # tests/test_settings_dialog.py
 from __future__ import annotations
 from unittest.mock import patch, MagicMock
-from src.settings_dialog import SettingsDialog
+from src.ui.settings_dialog import SettingsDialog
 
 
 class TestSettingsDialog:

@@ -3,6 +3,7 @@
 """ContextManager — builds minimal trigger prompts and XML-structured blocks."""
 from __future__ import annotations
 import logging
+import re
 import time
 from typing import TYPE_CHECKING
 
@@ -67,6 +68,26 @@ def _xml_escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+_SENTINELS = ("[END TOKENS]", "=== END CODE ===")
+
+
+def _escape_dynamic(text, *, limit=_XML_TRUNCATE, single_line=False,
+                    xml=True, sentinels=_SENTINELS) -> str:
+    """Escape one dynamic prompt field so it cannot close its enclosing block:
+    truncate, optionally flatten to a single line, XML-escape, and break up
+    any block sentinel substrings found in the value."""
+    s = "" if text is None else str(text)
+    if limit is not None:
+        s = s[:limit]
+    if single_line:
+        s = re.sub(r"[\r\n]+", " ", s)
+    if xml:
+        s = _xml_escape(s)
+    for sentinel in sentinels:
+        s = s.replace(sentinel, sentinel[:-1] + " " + sentinel[-1])
+    return s
+
+
 # ── Existing ContextManager class ─────────────────────────────────────────
 
 
@@ -96,7 +117,11 @@ class ContextManager:
         facts = self._memory.get_all() if getattr(self, "_memory", None) else {}
         block = ""
         if facts:
-            items = [f"{k}: {v[0] if isinstance(v, list) else v}" for k, v in list(facts.items())[:5]]
+            items = [
+                f"{_escape_dynamic(k, single_line=True)}: "
+                f"{_escape_dynamic(v[0] if isinstance(v, list) else v, single_line=True)}"
+                for k, v in list(facts.items())[:5]
+            ]
             block = "Memory: " + " | ".join(items)
         if self._rag_retriever is not None:
             rag_started = time.monotonic()
@@ -109,18 +134,19 @@ class ContextManager:
             logger.debug("Context RAG block built: results=%d", len(related))
             if related:
                 semantic = "Related semantic memory: " + " | ".join(
-                    str(item.get("content", "")) for item in related
+                    _escape_dynamic(item.get("content", ""), single_line=True)
+                    for item in related
                 )
                 block = f"{block}\n{semantic}".strip()
         return block
 
     def _build_persona_tokens(self) -> str:
         facts = self._memory.get_all() if getattr(self, "_memory", None) else {}
-        user_nickname = facts.get("user_nickname", "garbage meat")
-        user_partner_name = facts.get("user_partner_name", "The Overseer")
-        user_engineer_name = facts.get("user_engineer_name", "Locksmith")
-        nsfw_level = facts.get("pet_nsfw_level", "full")
-        user_current_project = facts.get("user_current_project", "")
+        user_nickname = _escape_dynamic(facts.get("user_nickname", "garbage meat"), single_line=True)
+        user_partner_name = _escape_dynamic(facts.get("user_partner_name", "The Overseer"), single_line=True)
+        user_engineer_name = _escape_dynamic(facts.get("user_engineer_name", "Locksmith"), single_line=True)
+        nsfw_level = _escape_dynamic(facts.get("pet_nsfw_level", "full"), single_line=True)
+        user_current_project = _escape_dynamic(facts.get("user_current_project", ""), single_line=True)
 
         return (
             "[PERSONA TOKENS]\n"
@@ -147,18 +173,18 @@ class ContextManager:
         lines = [
             persona_tokens,
             f"[CONTEXT]",
-            f"Mode: {mode}",
+            f"Mode: {_escape_dynamic(mode, limit=None, single_line=True)}",
             f"APM: {apm}",
             f"Idle: {int(idle_seconds)}s",
         ]
         if ide_slug:
-            lines.append(f"Window: {ide_slug}")
+            lines.append(f"Window: {_escape_dynamic(ide_slug, limit=None, single_line=True)}")
         if user_input:
-            lines.append(f"User: {user_input}")
+            lines.append(f"User: {_escape_dynamic(user_input)}")
         if typing_content:
-            lines.append(f"Typing:\n{typing_content}")
+            lines.append(f"Typing:\n{_escape_dynamic(typing_content)}")
         if screen_text:
-            lines.append(f"Screen:\n{screen_text}")
+            lines.append(f"Screen:\n{_escape_dynamic(screen_text)}")
         lines.append("")
         fsm_list = ", ".join(sorted(FSM_ACTIONS))
         expr_list = ", ".join(sorted(EXPRESSION_ACTIONS))
@@ -191,16 +217,16 @@ class ContextManager:
         lines = [
             persona_tokens,
             f"[CONTEXT - Autonomous]",
-            f"Mode: {mode}",
+            f"Mode: {_escape_dynamic(mode, limit=None, single_line=True)}",
             f"APM: {apm}",
             f"Idle: {int(idle_seconds)}s",
         ]
         if ide_slug:
-            lines.append(f"Window: {ide_slug}")
+            lines.append(f"Window: {_escape_dynamic(ide_slug, limit=None, single_line=True)}")
         if typing_content:
-            lines.append(f"Typing:\n{typing_content}")
+            lines.append(f"Typing:\n{_escape_dynamic(typing_content)}")
         if screen_text:
-            lines.append(f"Screen:\n{screen_text}")
+            lines.append(f"Screen:\n{_escape_dynamic(screen_text)}")
         lines.append("")
         fsm_list = ", ".join(sorted(FSM_ACTIONS))
         expr_list = ", ".join(sorted(EXPRESSION_ACTIONS))
@@ -222,23 +248,23 @@ class ContextManager:
     def build_context(self, mode: str, user_input: str = "", apm: int = 0,
                       idle_seconds: float = 0.0, typing_content: str = "",
                       screen_text: str = "") -> str:
-        parts = [f"Mode: {mode}"]
+        parts = [f"Mode: {_escape_dynamic(mode, limit=None, single_line=True)}"]
         parts.append(f"APM: {apm}")
         if idle_seconds > 0:
             parts.append(f"(idle {int(idle_seconds)}s)")
         window = self._snapshot.get("active_window", "")
         if window:
-            parts.append(f'Window: "{window}"')
+            parts.append(f'Window: "{_escape_dynamic(window, limit=None, single_line=True)}"')
         mem_block = self._get_memory_block()
         if mem_block:
             parts.append(mem_block)
         context = " | ".join(parts)
         if user_input:
-            context = f"{context}\nUser: {user_input}"
+            context = f"{context}\nUser: {_escape_dynamic(user_input)}"
         if typing_content:
-            context = f"{context}\n{typing_content}"
+            context = f"{context}\n{_escape_dynamic(typing_content)}"
         if screen_text:
-            context = f"{context}\nScreen: {screen_text}"
+            context = f"{context}\nScreen: {_escape_dynamic(screen_text)}"
         return context
 
     def reset(self) -> None:
@@ -281,14 +307,15 @@ class ContextManager:
             persona_tokens,
             "You are in ACTIVE CODING ASSISTANT MODE.",
             f"PERSONA: You are Kenny — a snarky hyperactive code reviewer.",
-            f"IDE: {ide_slug}. APM: {apm}.",
+            f"IDE: {_escape_dynamic(ide_slug, limit=None, single_line=True)}. APM: {apm}.",
             depth,
             "",
             "TASK: Analyze the code on screen. Identify bugs, issues, improvements, enhancements.",
             "Respond in-character with dialogue AND a code_issues list.",
             "",
             "=== CODE ON SCREEN ===",
-            screen_text[:1500],
+            # Plain-text block, not XML: keep code's < > verbatim, only break up sentinels.
+            _escape_dynamic(screen_text, xml=False),
             "=== END CODE ===",
             "",
             "Respond ONLY in JSON schema format. 'dialogue' max 60 words, in-character.",

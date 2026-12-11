@@ -63,6 +63,37 @@ class TestMCPValidation:
         with pytest.raises(ValueError, match="Path traversal blocked"):
             _validate_mcp_path("../evil.py")
 
+    def test_validate_mcp_path_root_and_nested_allowed(self, tmp_path):
+        root = tmp_path / "root"
+        root.mkdir()
+        assert _validate_mcp_path(".", root=str(root)) == os.path.normpath(str(root))
+        result = _validate_mcp_path("sub/file.txt", root=str(root))
+        assert result == os.path.normpath(str(root / "sub" / "file.txt"))
+
+    def test_validate_mcp_path_sibling_prefix_blocked(self, tmp_path):
+        root = tmp_path / "root"
+        root.mkdir()
+        with pytest.raises(ValueError, match="Path traversal blocked"):
+            _validate_mcp_path("../root_evil/secret.txt", root=str(root))
+
+    def test_validate_mcp_path_junction_escape_blocked(self, tmp_path):
+        import subprocess
+        root = tmp_path / "root"
+        root.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "secret.txt").write_text("x")
+        link = root / "junction_escape"
+        res = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)],
+                               capture_output=True, text=True)
+        if res.returncode != 0:
+            pytest.skip(f"cannot create junction: {res.stderr.strip()}")
+        try:
+            with pytest.raises(ValueError, match="Path traversal blocked"):
+                _validate_mcp_path("junction_escape/secret.txt", root=str(root))
+        finally:
+            os.rmdir(str(link))
+
     def test_validate_read_extension_allowed(self):
         """Test that allowed extensions pass validation."""
         assert _validate_read_extension("test.py") is True
@@ -158,6 +189,8 @@ class TestMCPToolRegistration:
     def test_trigger_pet_animation_invalid_state(self):
         """Verify invalid state returns error."""
         mock_thread = Mock(spec=MCPServerThread)
+        mock_thread._config = {"allow_intrusive_animations": True}
+        mock_thread._features = {}
         mock_thread._fsm_bridge = Mock()
         mock_thread._action_layer = Mock()
 
@@ -221,17 +254,85 @@ class TestExtractConsentConfig:
 
 
 class TestSetLogLevel:
+    def _thread(self, consent):
+        t = Mock(spec=MCPServerThread)
+        t._config = consent
+        t._features = {}
+        return t
+
     def test_scopes_to_app_namespace_not_root(self):
         import logging
         root_before = logging.getLogger().level
         src_before = logging.getLogger("src").level
-        _handle_set_log_level(Mock(spec=MCPServerThread), "DEBUG")
+        _handle_set_log_level(self._thread({"allow_log_level_change": True}), "DEBUG")
         try:
             assert logging.getLogger().level == root_before
             assert logging.getLogger("src").level == logging.DEBUG
+            assert CONSENT_TOOL_MAP["set_log_level"] == "allow_log_level_change"
         finally:
             # Restore original 'src' level to avoid leaking state into other tests
             logging.getLogger("src").setLevel(src_before)
+
+    def test_blocked_when_consent_false(self):
+        import logging
+        src_before = logging.getLogger("src").level
+        result = _handle_set_log_level(self._thread({"allow_log_level_change": False}), "DEBUG")
+        assert any("blocked" in c["text"] for c in result["content"])
+        assert logging.getLogger("src").level == src_before
+
+    def test_blocked_when_config_none(self):
+        result = _handle_set_log_level(self._thread(None), "DEBUG")
+        assert any("blocked" in c["text"] for c in result["content"])
+
+    def test_blocked_when_server_thread_none(self):
+        result = _handle_set_log_level(None, "DEBUG")
+        assert any("blocked" in c["text"] for c in result["content"])
+
+
+class TestSetReminderConsent:
+    def _thread(self, consent):
+        t = Mock(spec=MCPServerThread)
+        t._config = consent
+        t._features = {}
+        t._fsm_bridge = Mock()
+        return t
+
+    def test_blocked_when_consent_false(self):
+        t = self._thread({"allow_audio_disruptions": False})
+        result = _handle_set_reminder(t, "stretch", 5)
+        assert any("blocked" in c["text"] for c in result["content"])
+        t._fsm_bridge.reminder_request.emit.assert_not_called()
+        assert CONSENT_TOOL_MAP["set_reminder"] == "allow_audio_disruptions"
+
+    def test_blocked_when_config_none(self):
+        t = self._thread(None)
+        result = _handle_set_reminder(t, "stretch", 5)
+        assert any("blocked" in c["text"] for c in result["content"])
+        t._fsm_bridge.reminder_request.emit.assert_not_called()
+
+    def test_allowed_when_consent_true(self):
+        t = self._thread({"allow_audio_disruptions": True})
+
+        def _emit(action, data):
+            assert action == "set"
+            data["future"].set_result("rem-1")
+
+        t._fsm_bridge.reminder_request.emit.side_effect = _emit
+        result = _handle_set_reminder(t, "stretch", 5)
+        assert any("Reminder set with ID: rem-1" in c["text"] for c in result["content"])
+
+
+class TestUngatedReadToolFailOpen:
+    def test_get_screen_time_allowed_with_config_none(self):
+        t = Mock(spec=MCPServerThread)
+        t._config = None
+        t._features = {}
+        assert _is_tool_allowed(t, "get_screen_time") == (True, "")
+        assert _is_tool_allowed(None, "get_screen_time") == (True, "")
+        with patch("src.persistence.load_state", return_value={}):
+            result = _handle_get_screen_time(t)
+        assert "content" in result
+        assert not any("blocked" in c["text"] for c in result["content"])
 
 
 class TestTriggerPetAnimationConsent:
@@ -245,3 +346,92 @@ class TestTriggerPetAnimationConsent:
         result = _handle_trigger_pet_animation(t, "fall")
         assert any("blocked" in c["text"] for c in result["content"])
         # We'll accept whatever format is returned
+
+
+class TestSearchCodebaseRegexGuard:
+    def test_invalid_regex_returns_error_text_no_exception(self):
+        mock_thread = Mock(spec=MCPServerThread)
+        result = _handle_search_codebase(mock_thread, "[")
+        assert result["content"][0]["type"] == "text"
+        assert result["content"][0]["text"].startswith("ERROR: invalid regex:")
+
+    def test_valid_regex_still_finds_matches(self, tmp_path, monkeypatch):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "sample.py").write_text("x = needle_value\n")
+        monkeypatch.setattr("src.mcp_server.PROJECT_ROOT", str(tmp_path))
+        mock_thread = Mock(spec=MCPServerThread)
+        result = _handle_search_codebase(mock_thread, "needle_.+")
+        payload = json.loads(result["content"][0]["text"])
+        assert payload and payload[0]["file"].endswith("sample.py")
+
+
+class TestBlackmailCapturePrune:
+    def test_prune_keeps_newest_20_pngs(self, tmp_path):
+        from src.mcp_server import _prune_blackmail_captures
+
+        base = 1_700_000_000
+        for i in range(25):
+            p = tmp_path / f"evidence_{i:02d}.png"
+            p.write_bytes(b"x")
+            os.utime(p, (base + i * 10, base + i * 10))
+
+        _prune_blackmail_captures(str(tmp_path), keep=20)
+
+        remaining = sorted(p.name for p in tmp_path.iterdir())
+        assert remaining == [f"evidence_{i:02d}.png" for i in range(5, 25)]
+
+
+class TestReadFileCacheStatKey:
+    """TODO 16: cache key must include resolved path + mtime_ns + size."""
+
+    def _setup(self, tmp_path, monkeypatch):
+        import src.mcp_server as ms
+        ms._FILE_CACHE.clear()
+        ms._CACHE_TIMESTAMPS.clear()
+        monkeypatch.setattr(
+            "src.mcp_server._validate_mcp_path",
+            lambda rel, root=None: os.path.normpath(os.path.join(str(tmp_path), rel)),
+        )
+        return ms
+
+    def _text(self, result):
+        return result["content"][0]["text"]
+
+    def test_read_file_cache_returns_new_content_after_edit_within_ttl(self, tmp_path, monkeypatch):
+        self._setup(tmp_path, monkeypatch)
+        p = tmp_path / "note.txt"
+        p.write_text("old content\n", encoding="utf-8")
+        first = self._text(_handle_read_file(None, "note.txt", None, None))
+        assert "old content" in first
+        p.write_text("new longer content here\n", encoding="utf-8")  # different size
+        second = self._text(_handle_read_file(None, "note.txt", None, None))
+        assert "new longer content here" in second
+        assert "old content" not in second
+
+    def test_read_file_cache_unchanged_file_same_content(self, tmp_path, monkeypatch):
+        ms = self._setup(tmp_path, monkeypatch)
+        (tmp_path / "note.txt").write_text("same\n", encoding="utf-8")
+        first = self._text(_handle_read_file(None, "note.txt", None, None))
+        second = self._text(_handle_read_file(None, "note.txt", None, None))
+        assert first == second
+        assert "same" in second
+        assert len(ms._FILE_CACHE) == 1
+
+    def test_read_file_cache_unifies_path_spellings(self, tmp_path, monkeypatch):
+        ms = self._setup(tmp_path, monkeypatch)
+        (tmp_path / "note.txt").write_text("same\n", encoding="utf-8")
+        (tmp_path / "sub").mkdir()
+        first = self._text(_handle_read_file(None, "note.txt", None, None))
+        second = self._text(_handle_read_file(None, "sub/../note.txt", None, None))
+        assert "same" in first and "same" in second
+        assert len(ms._FILE_CACHE) == 1
+
+    def test_read_file_cache_respects_line_range(self, tmp_path, monkeypatch):
+        ms = self._setup(tmp_path, monkeypatch)
+        (tmp_path / "note.txt").write_text("line one\nline two\n", encoding="utf-8")
+        first = self._text(_handle_read_file(None, "note.txt", 1, 1))
+        second = self._text(_handle_read_file(None, "note.txt", 2, 2))
+        assert "line one" in first and "line two" not in first
+        assert "line two" in second and "line one" not in second
+        assert len(ms._FILE_CACHE) == 2

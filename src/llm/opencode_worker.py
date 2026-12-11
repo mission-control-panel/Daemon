@@ -22,7 +22,6 @@ from src.config import config_get, DEFAULT_SERVER_URL
 from src.opencode_serve_manager import server_auth_headers, session_model_payload
 from src.observability import (
     RequestTiming, record_request_phase, record_llm_fallback,
-    record_request_cancellation,
 )
 from src.log_context import correlation_scope
 
@@ -101,20 +100,10 @@ class OpencodeWorker(QThread):
         if is_autonomous:
             self._post_timeout = max(timeout, 120)
 
-        # MCP tool forwarding: in opencode 1.17.x the session message API rejects
-        # an inline ``tools`` schema (HTTP 400 "Expected object | null, got [...]")
-        # and only honours tools registered via its own MCP config. The Daemon's
-        # ``daemon_fsm`` MCP server is already registered in ``.opencode/opencode.json``,
-        # so opencode calls the pet's tools (e.g. ``change_visual_state``) directly
-        # and performs the action server-side. We therefore MUST NOT send an inline
-        # ``tools`` list. Keep this disabled (default) so each tool is executed
-        # exactly once — by opencode via its MCP connection, not by this worker.
-        # Set llm.opencode_forward_tools=true only for legacy opencode versions
-        # that accepted inline tool schemas.
-        self._forward_tools = str(config_get("llm.opencode_forward_tools") or "false").lower() != "false"
-        self._mcp = None
-        self._tools = None
-        self._tool_budget = None
+        # No inline tools: opencode honours only tools registered via its own
+        # MCP config (``.opencode/opencode.json``), so opencode calls the pet's
+        # tools (e.g. ``change_visual_state``) itself server-side — each tool
+        # executes exactly once, by opencode, not by this worker.
 
     # ── Public API ──────────────────────────────────────────────────────────
 
@@ -147,8 +136,6 @@ class OpencodeWorker(QThread):
         scope = correlation_scope(self._correlation_id) if self._correlation_id else correlation_scope("")
         with scope:
             self._mark("queue")
-            from src.llm.mcp_client import MCPExecutionBudget
-            self._tool_budget = MCPExecutionBudget(cancellation=self._cancel_event)
             session_id = self._create_session()
         if not session_id:
             self._fallback("session_create")
@@ -256,27 +243,6 @@ class OpencodeWorker(QThread):
             logger.warning("create_session exception (%s)", type(exc).__name__)
             return None
 
-    @staticmethod
-    def _to_opencode_tools(openai_tools: list[dict] | None) -> list[dict]:
-        """Convert OpenAI-style function tools to opencode/Anthropic-native shape.
-
-        ``opencode serve`` rejects the OpenAI wrapper
-        ``{"type": "function", "function": {...}}`` with HTTP 400
-        ("Expected object | null") — it wants a tool object directly in the
-        form ``{"name", "description", "input_schema"}``.
-        """
-        out: list[dict] = []
-        for t in openai_tools or []:
-            fn = t.get("function") if isinstance(t, dict) else None
-            if not isinstance(fn, dict) or not fn.get("name"):
-                continue
-            out.append({
-                "name": fn["name"],
-                "description": fn.get("description", "") or "",
-                "input_schema": fn.get("parameters") or {},
-            })
-        return out
-
     def _post_message(self, session_id: str, payload_text: str) -> str:
         """POST a v2 prompt and poll for the completed assistant reply.
 
@@ -287,9 +253,6 @@ class OpencodeWorker(QThread):
         """
         if self._abort:
             return ""
-        self._ensure_tools()
-        if self._tools:
-            logger.debug("opencode v2 prompt API has no inline tools; opencode runs MCP tools itself")
         sent_ms = int(time.time() * 1000) - 1000  # tolerance for clock skew
         try:
             resp = requests.post(
@@ -535,87 +498,6 @@ class OpencodeWorker(QThread):
         if self._timing:
             self._timing.mark("first_visible")
         self.first_visible.emit(max(0.0, elapsed))
-
-    def _ensure_tools(self) -> None:
-        """Build the MCP tool catalog for opencode (no-op if disabled/unreachable)."""
-        if not self._forward_tools or self._tools is not None:
-            return
-        try:
-            from src.llm.mcp_client import build_client
-            client = build_client()
-            schema = client.get_tool_schema()
-            if schema:
-                self._mcp = client
-                self._tools = schema
-                logger.debug("OpencodeWorker advertising %d MCP tools to opencode", len(schema))
-        except Exception as exc:  # pragma: no cover - depends on runtime MCP state
-            logger.warning("OpencodeWorker: live MCP tool schema unavailable (%s); tools disabled", exc)
-            self._mcp = None
-            self._tools = None
-
-    @staticmethod
-    def _extract_tool_calls(data: dict) -> list[dict]:
-        """Defensively pull tool calls from an opencode response (any known shape)."""
-        calls: list[dict] = []
-
-        def _normalize(block):
-            fn = block.get("function") or {}
-            name = fn.get("name")
-            args = fn.get("arguments") or {}
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except Exception:
-                    args = {}
-            if name:
-                calls.append({"name": name, "arguments": args})
-
-        for tc in (data.get("tool_calls") or []):
-            if isinstance(tc, dict):
-                _normalize(tc)
-        msg = data.get("message") or {}
-        for tc in (msg.get("tool_calls") or []):
-            if isinstance(tc, dict):
-                _normalize(tc)
-        for part in (data.get("parts") or []):
-            if isinstance(part, dict) and part.get("type") == "tool_call":
-                name = part.get("name") or (part.get("function") or {}).get("name")
-                args = part.get("arguments") or part.get("args") or {}
-                if isinstance(args, str):
-                    try:
-                        args = json.loads(args)
-                    except Exception:
-                        args = {}
-                if name:
-                    calls.append({"name": name, "arguments": args})
-        return calls
-
-    def _forward_tool_calls(self, data: dict) -> None:
-        """Execute any tool calls opencode emitted, via the Daemon MCP server."""
-        if self._mcp is None:
-            return
-        from src.llm.mcp_client import MCPExecutionBudgetError, MCPExecutionError
-        for call in self._extract_tool_calls(data):
-            name = call["name"]
-            args = call.get("arguments") or {}
-            try:
-                logger.info("OpencodeWorker forwarding tool call '%s' to MCP server", name)
-                if self._tool_budget is not None:
-                    self._tool_budget.check_tool(name, args)
-                if self._tool_budget is None:
-                    self._mcp.call_tool(name, args)
-                else:
-                    self._mcp.call_tool(
-                        name, args, budget=self._tool_budget,
-                        cancellation=self._cancel_event,
-                    )
-            except (MCPExecutionBudgetError, MCPExecutionError) as exc:
-                logger.warning("OpencodeWorker MCP tool budget/cancellation: %s", exc)
-                if "cancelled" in str(exc).lower():
-                    record_request_cancellation("opencode")
-                break
-            except Exception as exc:  # pragma: no cover - depends on runtime MCP state
-                logger.warning("OpencodeWorker MCP call_tool failed for '%s': %s", name, exc)
 
     def _delete_session(self, session_id: str) -> None:
         """DELETE /api/session/{id}. Non-critical — failures logged at debug level."""

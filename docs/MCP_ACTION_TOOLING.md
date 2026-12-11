@@ -36,10 +36,8 @@ it to the ActionLayer. The gap was purely on the LLM-brain side.
 - **`src/ui/pet_window.py` `_on_ollama_tool_call`**: routes expression actions
   (`jump`, `float`, …) to the ActionLayer and FSM actions to the FSM handler;
   fixes the `emit_request` argument bug.
-- **`src/llm/opencode_worker.py`**: advertises the MCP tool catalog to opencode
-  and forwards any `tool_calls` opencode emits to the Daemon MCP server.
-  Automatically disabled if the MCP server is unreachable, or via
-  `llm.opencode_forward_tools=false`.
+- **`src/llm/opencode_worker.py`**: sends no inline tools; opencode calls the
+  Daemon MCP server itself via its own MCP config (see below).
 
 ## How to verify
 
@@ -48,7 +46,6 @@ it to the ActionLayer. The gap was purely on the LLM-brain side.
 2. Tests added (all green):
    - `tests/test_mcp_client.py`
    - `tests/test_ollama_worker_tools.py`
-   - `tests/test_opencode_worker_toolcalls.py`
    - `tests/test_pet_window_tool_routing.py`
 3. Full suite: `842 passed, 3 failed, 1 skipped`. The 3 failures are the
    pre-existing `tests/test_diary_store_compaction.py` day-merge tests (out of
@@ -56,10 +53,8 @@ it to the ActionLayer. The gap was purely on the LLM-brain side.
 
 ## OpenCode engine — guaranteed-correct alternative (Phase 3B)
 
-The in-Daemon forwarding (above) works when opencode serve returns `tool_calls`
-over `/session/{id}/message`. If your opencode serve does not, the robust path
-is to let **opencode** call the Daemon MCP server itself. Register it in your
-opencode config (`opencode.json`):
+For the opencode engine, let **opencode** call the Daemon MCP server itself.
+Register it in your opencode config (`opencode.json`):
 
 ```json
 {
@@ -72,7 +67,6 @@ opencode config (`opencode.json`):
 }
 ```
 
-Then set `llm.opencode_forward_tools: false` in `data/daemon_config.json` so the
-Daemon does **not** also execute the tool (avoids double execution). This is the
-recommended production setup for the opencode engine; the in-Daemon forwarding
-is the fallback for when opencode serve can't be reconfigured.
+No Daemon-side flag is needed: `OpencodeWorker` sends no inline tools and
+never forwards tool calls, so nothing double-executes. This is the only
+supported setup for the opencode engine.

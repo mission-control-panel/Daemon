@@ -13,7 +13,7 @@ def test_observability_import_without_deps():
     import sys
 
     # Mock missing dependencies
-    for mod in ['structlog', 'prometheus_client', 'opentelemetry']:
+    for mod in ['structlog', 'prometheus_client']:
         sys.modules[mod] = None
 
     # Re-import should work
@@ -24,24 +24,20 @@ def test_observability_import_without_deps():
     # Functions should exist
     assert hasattr(src.observability, 'init_observability')
     assert hasattr(src.observability, 'get_metrics')
-    assert hasattr(src.observability, 'get_tracer')
-    assert hasattr(src.observability, 'trace_span')
-    assert hasattr(src.observability, 'trace_function')
 
 
 def test_init_observability_without_deps():
     """Test init_observability returns False for missing components."""
     with patch.object(obs, '_STRUCTLOG_AVAILABLE', False):
         with patch.object(obs, '_PROMETHEUS_AVAILABLE', False):
-            with patch.object(obs, '_OTEL_AVAILABLE', False):
-                import importlib
-                import src.observability
-                importlib.reload(src.observability)
+            import importlib
+            import src.observability
+            importlib.reload(src.observability)
 
-                result = src.observability.init_observability()
-                assert result["structured_logging"] is False
-                assert result["metrics"] is None
-                assert result["tracing"] is None
+            result = src.observability.init_observability()
+            assert result["structured_logging"] is False
+            assert result["metrics"] is None
+            assert result["tracing"] is None
 
 
 def test_metrics_recording_functions_noop_when_none():
@@ -52,33 +48,8 @@ def test_metrics_recording_functions_noop_when_none():
     src.observability.record_llm_request("test", 1.0, True, 100)
     src.observability.record_mcp_tool_call("read_file", 0.5, True)
     src.observability.record_fsm_transition("IDLE", "THINKING")
-    src.observability.record_emotion_shift("MIRTH", "ANGER")
     src.observability.record_autonomous_trigger("chat", True)
-    src.observability.update_uptime(time.time() - 100)
     src.observability.update_apm(50)
-    src.observability.update_health_check("opencode", True)
-    src.observability.update_memory_facts(10)
-    src.observability.update_thought_pool_size("typing_reaction", 5)
-
-
-def test_trace_span_context_manager():
-    """Test trace_span context manager works without OpenTelemetry."""
-    import src.observability
-
-    with src.observability.trace_span("test_span", {"key": "value"}) as span:
-        assert span is None
-
-
-def test_trace_function_decorator():
-    """Test trace_function decorator works without OpenTelemetry."""
-    import src.observability
-
-    @src.observability.trace_function("test_func", {"attr": "value"})
-    def test_func(x: int) -> int:
-        return x * 2
-
-    result = test_func(5)
-    assert result == 10
 
 
 def test_get_metrics_output():
@@ -144,8 +115,8 @@ def test_metrics_class_with_prometheus():
 
 
 def test_metrics_endpoint_reports_real_uptime():
-    """Regression: daemon_uptime_seconds was always 0.0 (update_uptime had no
-    production callers). metrics_endpoint must self-refresh from start time."""
+    """Regression: daemon_uptime_seconds was always 0.0.
+    metrics_endpoint must self-refresh from start time."""
     m = obs.DaemonMetrics()
     m._started_at = time.time() - 5
     out = m.metrics_endpoint().decode()

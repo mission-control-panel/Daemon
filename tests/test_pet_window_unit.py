@@ -2,7 +2,7 @@ import pytest
 import unittest
 from unittest.mock import MagicMock, patch
 from PyQt6.QtWidgets import QSystemTrayIcon
-from src.pet_window import PetWindow
+from src.ui.pet_window import PetWindow
 
 
 @pytest.mark.fast
@@ -306,3 +306,161 @@ def test_seed_local_brain_never_evicts_at_cap(tmp_path):
     win, mem = _seed_stub(tmp_path, prefill)
     win._seed_local_brain()
     assert mem.get_all() == prefill
+
+
+@pytest.mark.fast
+def test_ghost_summary_marks_diary_dirty_and_survives_flush(tmp_path):
+    """TODO 7: _on_summary_ready routed through _add_diary_entry, so the
+    ghost-summary entry is dirty-marked and the coalescer flush persists it."""
+    from src.diary_store import DiaryStore
+    from src.history import History
+    from src.memory import Memory
+    from src.write_coalescer import WriteCoalescer
+
+    diary_path = tmp_path / "diary.json"
+    diary = DiaryStore(str(diary_path))
+    win = PetWindow.__new__(PetWindow)
+    win._diary_store = diary
+    win._write_coalescer = WriteCoalescer(
+        memory=Memory(path=str(tmp_path / "mem.json")),
+        history=History(path=str(tmp_path / "hist.json")),
+        diary_store=diary,
+    )
+    win._refresh_rag_records = lambda: None
+    win._summary_on_complete = None
+
+    win._on_summary_ready([{"content": "ghost summary unique entry xyz"}])
+
+    assert any(
+        "ghost summary unique entry xyz" in (e.get("content") or "")
+        for e in diary.get_entries()
+    )
+    assert win._write_coalescer._dirty["diary"] is True
+    win._write_coalescer.flush()
+    assert win._write_coalescer._dirty["diary"] is False
+    assert "ghost summary unique entry xyz" in diary_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.fast
+def test_finalize_quit_flushes_after_aborting_workers(safe_pet_window, monkeypatch):
+    """TODO 7: _finalize_quit aborts/joins workers FIRST, flushes LAST,
+    so no worker can mutate state after the flush."""
+    from PyQt6.QtWidgets import QApplication
+
+    order = []
+
+    class _Worker:
+        def __init__(self, name, running=False):
+            self._name = name
+            self._running = running
+
+        def abort(self):
+            order.append(f"abort:{self._name}")
+
+        def quit(self):
+            order.append(f"quit:{self._name}")
+
+        def wait(self, _ms=None):
+            order.append(f"wait:{self._name}")
+
+        def isRunning(self):
+            return self._running
+
+    class _Coalescer:
+        def stop(self):
+            order.append("coalescer_stop")
+
+        def flush(self):
+            order.append("flush")
+
+    w = safe_pet_window
+    w._summary_worker = None
+    w._write_coalescer = _Coalescer()
+    w._opencode_worker = _Worker("opencode", running=True)
+    w._refill_workers = {"r1": _Worker("refill", running=True)}
+    w._zombie_workers = {_Worker("zombie", running=True)}
+    w._code_analysis_worker = _Worker("code", running=True)
+    w._event_worker = None
+    w._tts = None
+    w._apm_worker = None
+    w._typing_buffer = None
+    w._mcp_server = MagicMock()
+    w._mcp_server.isRunning.return_value = False
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: order.append("app_quit")))
+
+    w._finalize_quit()
+
+    flush_at = order.index("flush")
+    for name in ("opencode", "refill", "zombie", "code"):
+        assert order.index(f"abort:{name}") < flush_at, order
+    assert order[-1] == "app_quit"
+    assert order[-2] == "flush"
+
+
+# ── TODO 15: chat command parsing edges ───────────────────────────────────
+
+def _chat_window(safe_pet_window, tmp_path, seed):
+    from src.memory import Memory
+    mem = Memory(path=str(tmp_path / "mem.json"), coalescer=MagicMock())
+    for k, v in seed.items():
+        mem.remember(k, v)
+    safe_pet_window._memory = mem
+    safe_pet_window._refresh_rag_records = MagicMock()
+    safe_pet_window._show_bubble = MagicMock()
+    safe_pet_window._dispatch_trigger = MagicMock()
+    safe_pet_window._try_interactive_fast_path = MagicMock(return_value=False)
+    return safe_pet_window, mem
+
+
+def _submit(win, text):
+    win._input_field.setText(text)
+    win._on_input_submitted()
+
+
+@pytest.mark.fast
+def test_forgetfully_with_arg_is_not_a_forget_command(safe_pet_window, tmp_path):
+    win, mem = _chat_window(safe_pet_window, tmp_path, {"fully": "keepme", "x": "keepx"})
+    _submit(win, "!forgetfully x")
+    assert mem.get_all() == {"fully": "keepme", "x": "keepx"}
+    win._dispatch_trigger.assert_called_once()  # fell through to normal chat
+    assert not any("forgot" in str(c) for c in win._show_bubble.call_args_list)
+
+
+@pytest.mark.fast
+def test_forgetfully_bare_is_not_a_forget_command(safe_pet_window, tmp_path):
+    win, mem = _chat_window(safe_pet_window, tmp_path, {"fully": "keepme"})
+    _submit(win, "!forgetfully")
+    assert mem.recall("fully") == "keepme"
+    win._dispatch_trigger.assert_called_once()
+
+
+@pytest.mark.fast
+def test_forget_exact_key_still_deletes(safe_pet_window, tmp_path):
+    win, mem = _chat_window(safe_pet_window, tmp_path, {"k": "v"})
+    _submit(win, "!forget k")
+    assert mem.recall("k") is None
+    win._dispatch_trigger.assert_not_called()
+    assert any("forgot" in str(c) for c in win._show_bubble.call_args_list)
+
+
+@pytest.mark.fast
+def test_remember_valid_still_works(safe_pet_window, tmp_path):
+    win, mem = _chat_window(safe_pet_window, tmp_path, {})
+    _submit(win, "!remember k: v")
+    assert mem.recall("k") == "v"
+
+
+@pytest.mark.fast
+def test_remember_empty_key_rejected_with_feedback(safe_pet_window, tmp_path):
+    win, mem = _chat_window(safe_pet_window, tmp_path, {})
+    _submit(win, "!remember : v")
+    assert mem.get_all() == {}
+    assert any("usage is !remember" in str(c) for c in win._show_bubble.call_args_list)
+
+
+@pytest.mark.fast
+def test_remember_empty_value_rejected_with_feedback(safe_pet_window, tmp_path):
+    win, mem = _chat_window(safe_pet_window, tmp_path, {})
+    _submit(win, "!remember k:")
+    assert mem.get_all() == {}
+    assert any("usage is !remember" in str(c) for c in win._show_bubble.call_args_list)

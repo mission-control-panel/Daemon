@@ -61,21 +61,39 @@ def extract_ast_info(file_path: str) -> dict:
     return result
 
 
-def generate_codebase_map(src_root: str, output_path: str) -> None:
-    """Walk src directory, extract AST info, write compressed JSON map."""
+def generate_codebase_map(src_root: str, output_path: str, force: bool = False) -> None:
+    """Walk src directory, extract AST info, write compressed JSON map.
+
+    Skips the walk when the output already exists and is at least as new
+    as every input .py file (mtime heuristic, TODO 17/R6); pass force=True
+    to always regenerate.
+    """
     src_path = Path(src_root)
     if not src_path.exists():
         print(f"Source root not found: {src_root}", file=sys.stderr)
         sys.exit(1)
 
+    py_files = [
+        p for p in sorted(src_path.rglob("*.py"))
+        if "__pycache__" not in p.parts and ".pytest_cache" not in p.parts
+    ]
+
+    # shortcut: mtime-only freshness — misses deleted inputs and edits that
+    # preserve mtime; upgrade to a content hash if stale maps ever bite.
+    if not force and Path(output_path).is_file():
+        try:
+            output_mtime = Path(output_path).stat().st_mtime
+            if all(p.stat().st_mtime <= output_mtime for p in py_files):
+                print(f"Codebase map up to date, skipping regeneration: {output_path}")
+                return
+        except OSError:
+            pass  # fall through to regeneration
+
     all_classes = {}
     all_functions = {}
     modules = {}
 
-    for py_file in sorted(src_path.rglob("*.py")):
-        if "__pycache__" in py_file.parts or ".pytest_cache" in py_file.parts:
-            continue
-
+    for py_file in py_files:
         rel_path = str(py_file.relative_to(src_path.parent))
         info = extract_ast_info(str(py_file))
 
@@ -108,4 +126,4 @@ if __name__ == "__main__":
     project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     src_dir = os.path.join(project_root, "src")
     output_file = os.path.join(project_root, "data", "codebase_map.json")
-    generate_codebase_map(src_dir, output_file)
+    generate_codebase_map(src_dir, output_file, force="--force" in sys.argv)

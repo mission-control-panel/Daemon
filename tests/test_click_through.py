@@ -19,7 +19,7 @@ def test_get_click_geometry_with_float_coords(safe_pet_window):
 
 def test_poll_exits_immediately_after_stop():
     """_poll must return without toggling after stop() is called."""
-    from src.click_through import ClickThroughManager
+    from src.system.click_through import ClickThroughManager
 
     get_geom = MagicMock(return_value=None)
     mgr = ClickThroughManager.__new__(ClickThroughManager)

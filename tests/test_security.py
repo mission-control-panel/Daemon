@@ -52,6 +52,34 @@ def test_get_safe_data_path_raises_on_traversal():
         get_safe_data_path("../../src/pet_window.py")
 
 
+def test_is_safe_write_path_blocks_sibling_prefix():
+    assert is_safe_write_path(os.path.join(DATA_DIR + "_evil", "secret.txt")) is False
+    assert is_safe_write_path(DATA_DIR) is True
+
+
+def test_get_safe_data_path_raises_on_sibling_prefix():
+    with pytest.raises(ValueError, match="Path escapes data directory"):
+        get_safe_data_path("../data_evil/secret.txt")
+
+
+def test_is_safe_write_path_blocks_junction_escape(tmp_path):
+    import subprocess
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("x")
+    link = os.path.join(DATA_DIR, "junction_escape_test")
+    if os.path.lexists(link):
+        pytest.skip("junction path already exists")
+    res = subprocess.run(["cmd", "/c", "mklink", "/J", link, str(outside)],
+                         capture_output=True, text=True)
+    if res.returncode != 0:
+        pytest.skip(f"cannot create junction: {res.stderr.strip()}")
+    try:
+        assert is_safe_write_path(os.path.join(link, "secret.txt")) is False
+    finally:
+        os.rmdir(link)
+
+
 def test_get_safe_data_path_raises_on_absolute():
     with pytest.raises(ValueError, match="Path escapes data directory"):
         get_safe_data_path("C:/Windows/System32")

@@ -106,53 +106,88 @@ class DiaryStore(StorageBackend):
     def _diary_synced(self, value):
         self._brain.diary_synced = value
 
+    @staticmethod
+    def _copy(entry):
+        return dict(entry) if isinstance(entry, dict) else entry
+
+    def _snapshot(self) -> list:
+        with self._brain.lock:
+            return [self._copy(e) for e in self._diary_entries]
+
     def read(self) -> dict | None:
         import os
-        if not os.path.exists(self._brain._path) and not self._has_written:
-            return None
-        self._diary_entries = _migrate_entries(self._diary_entries)
-        return {"entries": self._diary_entries, "synced": self._diary_synced}
+        # Migration rewrites the shared list in place, so it runs under the
+        # brain lock (the cross-store serializer; see Memory for lock order).
+        with self._brain.lock:
+            if not os.path.exists(self._brain._path) and not self._has_written:
+                return None
+            self._diary_entries = _migrate_entries(self._diary_entries)
+            return {
+                "entries": [self._copy(e) for e in self._diary_entries],
+                "synced": self._diary_synced,
+            }
 
-    def write(self, entries: list, synced: int) -> None:
-        converted = _migrate_entries(entries)
-        self._diary_entries = list(converted)
-        capped = self.prune(converted)
-        self._diary_entries = capped
-        self._diary_synced = synced
-        self._has_written = True
-        self._brain.save()
+    def save(self) -> bool:
+        # Atomic flush of the CURRENT in-memory diary (entries+synced) for
+        # WriteCoalescer: migrate+prune+snapshot+save happen in a single
+        # brain.lock acquisition, so an append landing mid-flush can never
+        # be overwritten by a stale snapshot-replace (TODO 8 I-1). Mirrors
+        # Memory.save()/History.save(), whose flush snapshots live state
+        # under brain.lock. `synced` is preserved (the old read()+write()
+        # round-trip set it back to the same value). Whole-list replace
+        # semantics stay in write() for its other callers.
+        with self._brain.lock:
+            self._diary_entries = _migrate_entries(self._diary_entries)
+            self._diary_entries = self.prune(self._diary_entries)
+            self._has_written = True
+            return self._brain.save()
+
+    def write(self, entries: list, synced: int) -> bool:
+        # Whole replace + save under the RLock; brain.save() re-acquires it
+        # on the same thread, so snapshot/replace cannot interleave.
+        with self._brain.lock:
+            converted = _migrate_entries(entries)
+            self._diary_entries = list(converted)
+            capped = self.prune(converted)
+            self._diary_entries = capped
+            self._diary_synced = synced
+            self._has_written = True
+            return self._brain.save()
 
     def add_diary_entry(self, content: str, timestamp: int = 0, **kwargs) -> bool:
-        entry_hash = calculate_content_hash(content)
-        for entry in self._diary_entries:
-            if entry.get("hash") == entry_hash:
+        # Dedup checks + append are one atomic unit under the brain lock,
+        # otherwise two threads can both pass dedup for the same content.
+        with self._brain.lock:
+            entry_hash = calculate_content_hash(content)
+            for entry in self._diary_entries:
+                if entry.get("hash") == entry_hash:
+                    return False
+            # Bigram fuzzy dedup
+            if _has_fuzzy_duplicate(content, self._diary_entries):
+                logger.debug("Diary fuzzy dedup skipped entry: '%.60s'", content)
                 return False
-        # Bigram fuzzy dedup
-        if _has_fuzzy_duplicate(content, self._diary_entries):
-            logger.debug("Diary fuzzy dedup skipped entry: '%.60s'", content)
-            return False
-        # SequenceMatcher dedup (catches near-duplicates with different character sets)
-        if _has_sequence_duplicate(content, self._diary_entries):
-            logger.debug("Diary sequence dedup skipped entry: '%.60s'", content)
-            return False
-        # Cooldown dedup (same first sentence within 30 minutes)
-        if _has_cooldown_duplicate(content, self._diary_entries):
-            logger.debug("Diary cooldown dedup skipped entry: '%.60s'", content)
-            return False
-        entry: dict = {
-            "content": content,
-            "timestamp": timestamp if timestamp else time.time(),
-            "hash": entry_hash,
-        }
-        entry.update(kwargs)
-        self._diary_entries.append(entry)
-        if len(self._diary_entries) > self._max_entries:
-            self._diary_entries = self._diary_entries[-self._max_entries:]
-        self._has_written = True
-        return True
+            # SequenceMatcher dedup (catches near-duplicates with different character sets)
+            if _has_sequence_duplicate(content, self._diary_entries):
+                logger.debug("Diary sequence dedup skipped entry: '%.60s'", content)
+                return False
+            # Cooldown dedup (same first sentence within 30 minutes)
+            if _has_cooldown_duplicate(content, self._diary_entries):
+                logger.debug("Diary cooldown dedup skipped entry: '%.60s'", content)
+                return False
+            entry: dict = {
+                "content": content,
+                "timestamp": timestamp if timestamp else time.time(),
+                "hash": entry_hash,
+            }
+            entry.update(kwargs)
+            self._diary_entries.append(entry)
+            if len(self._diary_entries) > self._max_entries:
+                self._diary_entries = self._diary_entries[-self._max_entries:]
+            self._has_written = True
+            return True
 
     def get_entries(self) -> list[dict]:
-        return list(self._diary_entries)
+        return self._snapshot()
 
     def prune(self, entries: list[dict]) -> list[dict]:
         return entries[-self._max_entries:]
@@ -173,6 +208,11 @@ class DiaryStore(StorageBackend):
 
         This method is idempotent - repeated calls have same effect after first.
         """
+        with self._brain.lock:
+            self._compact_locked(max_entries)
+
+    def _compact_locked(self, max_entries: int = 150) -> None:
+        # Caller holds brain.lock: grouping + replacement is one atomic unit.
         current_entries = self._diary_entries
         if len(current_entries) <= max_entries:
             return
@@ -223,23 +263,27 @@ class DiaryStore(StorageBackend):
         self._has_written = True
 
     def add(self, text: str) -> bool:
-        result = self.add_diary_entry(text)
-        if result and len(self._diary_entries) > self._max_entries * 0.75:
-            self.compact()
-        return result
+        # RLock: add_diary_entry/compact re-acquire on this thread.
+        with self._brain.lock:
+            result = self.add_diary_entry(text)
+            if result and len(self._diary_entries) > self._max_entries * 0.75:
+                self.compact()
+            return result
 
     def get(self, key: str) -> dict | None:
-        for entry in self._entries:
-            if entry.get("hash") == key:
-                return entry
-        return None
+        with self._brain.lock:
+            for entry in self._entries:
+                if entry.get("hash") == key:
+                    return self._copy(entry)
+            return None
 
     def set(self, key: str, value) -> bool:
         return self.add(str(value))
 
     def query(self, filter_fn=None, limit: int = 50) -> list[dict]:
+        # Snapshot under the lock; filter_fn runs unlocked on the snapshot.
         entries = []
-        for e in self._entries:
+        for e in self._snapshot():
             entry = {
                 "id": e.get("hash", ""),
                 "content": e.get("text", e.get("content", "")),
@@ -250,14 +294,18 @@ class DiaryStore(StorageBackend):
         return entries[-limit:] if limit > 0 else []
 
     def all_entries(self) -> list[dict]:
-        return self.query(limit=len(self._entries))
+        with self._brain.lock:
+            n = len(self._entries)
+        return self.query(limit=n)
 
     def clear(self) -> None:
         """Remove all diary entries."""
-        self._diary_entries = []
-        self._diary_synced = 0
-        self._has_written = True
+        with self._brain.lock:
+            self._diary_entries = []
+            self._diary_synced = 0
+            self._has_written = True
         self._brain.save()
 
     def count(self) -> int:
-        return len(self._entries)
+        with self._brain.lock:
+            return len(self._entries)

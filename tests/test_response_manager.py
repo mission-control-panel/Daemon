@@ -11,7 +11,7 @@ from src.constants import THOUGHT_POOL_SIZE, THOUGHT_POOL_THRESHOLD, THOUGHT_POO
 
 
 def _make_manager(qapp):
-    from src.response_manager import AutonomousResponseManager
+    from src.autonomy.response_manager import AutonomousResponseManager
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json", mode="w")
     tmp.write("{}")
     tmp.close()
@@ -21,7 +21,7 @@ def _make_manager(qapp):
 def test_constructor_creates_single_thought_pool(qapp):
     m = _make_manager(qapp)
     assert hasattr(m, "thought_pool")
-    from src.response_pool import ThoughtPool
+    from src.autonomy.response_pool import ThoughtPool
     assert isinstance(m.thought_pool, ThoughtPool)
 
 
@@ -75,7 +75,7 @@ def test_decay_reduces_priority(qapp):
 
 
 def test_stop_saves_pool(qapp):
-    from src.response_manager import AutonomousResponseManager
+    from src.autonomy.response_manager import AutonomousResponseManager
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json", mode="w")
     tmp.write("{}")
     tmp.close()
@@ -91,7 +91,7 @@ def test_stop_saves_pool(qapp):
 
 
 def test_load_restores_pool(qapp):
-    from src.response_manager import AutonomousResponseManager
+    from src.autonomy.response_manager import AutonomousResponseManager
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json", mode="w")
     json.dump({
         "version": 2,
@@ -120,7 +120,7 @@ def test_stop_called_twice(qapp):
 def test_save_is_atomic(tmp_path):
     from pathlib import Path
     from unittest.mock import MagicMock
-    from src.response_manager import AutonomousResponseManager
+    from src.autonomy.response_manager import AutonomousResponseManager
     cache_path = str(tmp_path / "cache.json")
     wc = MagicMock()
     arm = AutonomousResponseManager(cache_path, wc)

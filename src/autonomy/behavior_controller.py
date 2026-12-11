@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import time
 
-from src.active_window import get_active_window_title, is_ide_window
+from src.system.active_window import get_active_window_title, is_ide_window
 from src.animator import Emotion, EmotionAnimator
 from src.constants import (
     ACTIVE_CHAT_INTERVAL_SEC,
@@ -36,8 +36,8 @@ from src.constants import (
 from src.events import Event, EventBus, EventType
 from src.pet_fsm import PetFSM, PetState
 from .response_manager import AutonomousResponseManager
-from src.screen_reader import ScreenReader
-from src.typing_buffer import TypingBuffer
+from src.system.screen_reader import ScreenReader
+from src.system.typing_buffer import TypingBuffer
 
 logger = logging.getLogger(__name__)
 
@@ -515,7 +515,7 @@ class BehaviorController:
 
         self._last_autonomous_fire_time = time.monotonic()
         draw_type = "code_assist" if self._in_ide_mode else "typing_reaction"
-        from src.active_window import normalize_window_title
+        from src.system.active_window import normalize_window_title
         ide_name = normalize_window_title(get_active_window_title()) if self._in_ide_mode else ""
         self._event_bus.emit_autonomous_trigger(
             "active_chat", self._current_apm, self._idle_seconds,
@@ -555,7 +555,7 @@ class BehaviorController:
 
         self._last_autonomous_fire_time = time.monotonic()
         draw_type = "code_assist" if self._in_ide_mode else "idle_thought"
-        from src.active_window import normalize_window_title
+        from src.system.active_window import normalize_window_title
         ide_name = normalize_window_title(get_active_window_title()) if self._in_ide_mode else ""
         self._event_bus.emit_autonomous_trigger(
             "boredom", self._current_apm, self._idle_seconds,

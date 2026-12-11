@@ -587,7 +587,6 @@ src/
   animator.py                          # EmotionAnimator, ParticleSystem — 9 emotions, body color, transform, particles
   response_pool.py                     # ThoughtPool(QObject) — priority-weighted draw, spatial TTL, decay, type filtering
   thought_log_dialog.py                # ThoughtLogDialog(QDialog) — Matrix-style monologue viewer, 1s auto-refresh
-  system_dialogs.json                  # 21 pre-baked Kenny system event responses
   settings_dialog.py                   # 5 tabs (Mode/Appearance/Voice/Boundaries/Connections); provider switch + async Ollama probes
   mode_manager.py                      # ModeManager/PetMode — desktop_pet vs coding_assistant, persisted
   llm/ollama_manager.py                # OllamaManager(QObject) — ollama serve lifecycle, non-blocking model warm-up
