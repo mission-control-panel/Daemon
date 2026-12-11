@@ -34,8 +34,8 @@ Machine-readable commands: `.agent/manifest.yaml`.
 
 - **Package boundaries:** `ui → autonomy → {llm, system}`. `system` must not
   import `ui`/`llm`; `llm` must not import `ui`; `autonomy` must not import `ui`.
-  Enforced by `tests/test_package_layout.py`. Prefer `src.ui.X` over legacy
-  root wrappers (`src.pet_window.X`).
+  Enforced by `tests/test_package_layout.py`. Prefer `src.ui.X`/`src.system.X`
+  over legacy root wrappers.
 - **Tests:** never instantiate `PetWindow()` raw in tests (Qt timer/thread
   pollution, port-4097 clashes, 15s+ hangs). Use `safe_pet_window` and
   `mock_background_workers` from `tests/conftest.py`. Pre-commit gate:

@@ -70,7 +70,6 @@ class OpencodeWorker(QThread):
         self._is_autonomous = is_autonomous
         self._screen_context = screen_context
         self._abort = False
-        self._cancel_event = threading.Event()
         self._last_raw_response = ""
         self._timed_out = False
         self._timing: RequestTiming | None = kwargs.pop("timing", None)
@@ -109,7 +108,6 @@ class OpencodeWorker(QThread):
 
     def abort(self) -> None:
         self._abort = True
-        self._cancel_event.set()
         self._stream_stop.set()
         stream_response = self._stream_response
         if stream_response is not None:
