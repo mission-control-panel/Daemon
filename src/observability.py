@@ -3,7 +3,6 @@
 Provides:
 - Structured JSON logging via structlog
 - Prometheus metrics exposition (/metrics endpoint)
-- OpenTelemetry distributed tracing
 - Integration with existing logging setup
 """
 from __future__ import annotations
@@ -11,9 +10,7 @@ import logging
 import sys
 import time
 from dataclasses import dataclass, field
-from contextlib import contextmanager
-from functools import wraps
-from typing import Any, Callable, Dict, Optional, TypeVar
+from typing import Any, Dict, Optional
 
 # Optional dependencies - gracefully degrade if not installed
 try:
@@ -28,25 +25,10 @@ try:
 except ImportError:
     _PROMETHEUS_AVAILABLE = False
 
-try:
-    from opentelemetry import trace
-    from opentelemetry.sdk.trace import TracerProvider
-    from opentelemetry.sdk.trace.export import BatchSpanProcessor
-    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-    from opentelemetry.instrumentation.requests import RequestsInstrumentor
-    _OTEL_AVAILABLE = True
-except ImportError:
-    _OTEL_AVAILABLE = False
-
 logger = logging.getLogger(__name__)
-
-# Type variable for decorators
-F = TypeVar('F', bound=Callable[..., Any])
 
 # Global state
 _metrics_registry: Optional["CollectorRegistry"] = None
-_tracer = None
-_observability_initialized = False
 
 
 @dataclass
@@ -321,124 +303,13 @@ def get_metrics() -> Optional[DaemonMetrics]:
 
 
 # =============================================================================
-# OpenTelemetry Tracing
-# =============================================================================
-
-def init_tracing(
-    service_name: str = "daemon",
-    otlp_endpoint: Optional[str] = None,
-) -> Optional[Any]:
-    """Initialize OpenTelemetry tracing.
-
-    Args:
-        service_name: Service name for traces
-        otlp_endpoint: OTLP HTTP endpoint (e.g., "http://localhost:4318/v1/traces")
-
-    Returns:
-        Tracer instance or None if OpenTelemetry not available
-    """
-    global _tracer, _observability_initialized
-
-    if not _OTEL_AVAILABLE:
-        logger.warning("OpenTelemetry not available, tracing disabled")
-        return None
-
-    # Set up tracer provider
-    provider = TracerProvider()
-    trace.set_tracer_provider(provider)
-
-    # Add OTLP exporter if endpoint provided (else no export)
-    if otlp_endpoint:
-        try:
-            exporter = OTLPSpanExporter(endpoint=otlp_endpoint)
-            processor = BatchSpanProcessor(exporter)
-            provider.add_span_processor(processor)
-            logger.info("OpenTelemetry OTLP exporter configured: %s", otlp_endpoint)
-        except Exception as e:
-            logger.warning("Failed to configure OTLP exporter: %s", e)
-
-    # Auto-instrument requests library
-    try:
-        RequestsInstrumentor().instrument()
-    except Exception as e:
-        logger.warning("Failed to instrument requests: %s", e)
-
-    _tracer = trace.get_tracer(service_name)
-    _observability_initialized = True
-    logger.info("OpenTelemetry tracing initialized for %s", service_name)
-    return _tracer
-
-
-def get_tracer() -> Optional[Any]:
-    return _tracer
-
-
-@contextmanager
-def trace_span(name: str, attributes: Optional[Dict[str, Any]] = None):
-    """Context manager for creating traced spans."""
-    if _tracer is None:
-        yield None
-        return
-
-    with _tracer.start_as_current_span(name) as span:
-        if attributes:
-            for k, v in attributes.items():
-                span.set_attribute(k, str(v))
-        yield span
-
-
-def trace_function(name: Optional[str] = None, attributes: Optional[Dict[str, Any]] = None):
-    """Decorator for tracing function calls."""
-    def decorator(func: F) -> F:
-        span_name = name or f"{func.__module__}.{func.__qualname__}"
-
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            with trace_span(span_name, attributes) as span:
-                try:
-                    result = func(*args, **kwargs)
-                    if span:
-                        span.set_attribute("function.result", "success")
-                    return result
-                except Exception as e:
-                    if span:
-                        span.set_attribute("function.result", "error")
-                        span.set_attribute("function.error", str(e))
-                    raise
-
-        @wraps(func)
-        async def async_wrapper(*args, **kwargs):
-            with trace_span(span_name, attributes) as span:
-                try:
-                    result = await func(*args, **kwargs)
-                    if span:
-                        span.set_attribute("function.result", "success")
-                    return result
-                except Exception as e:
-                    if span:
-                        span.set_attribute("function.result", "error")
-                        span.set_attribute("function.error", str(e))
-                    raise
-
-        import inspect
-        if inspect.iscoroutinefunction(func):
-            return async_wrapper  # type: ignore
-        return wrapper  # type: ignore
-
-    return decorator
-
-
-# =============================================================================
 # Convenience & Integration
 # =============================================================================
 
 def init_observability(
-    service_name: str = "daemon",
     log_level: int = logging.INFO,
     json_logs: bool = True,
     enable_metrics: bool = True,
-    enable_tracing: bool = False,
-    otlp_endpoint: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Initialize all observability components.
 
@@ -463,14 +334,7 @@ def init_observability(
         if not _PROMETHEUS_AVAILABLE:
             logger.warning("prometheus-client not installed, skipping metrics")
 
-    # 3. Tracing
-    if enable_tracing and _OTEL_AVAILABLE:
-        tracer = init_tracing(service_name, otlp_endpoint)
-        results["tracing"] = tracer
-    else:
-        results["tracing"] = None
-        if not _OTEL_AVAILABLE:
-            logger.warning("opentelemetry not installed, skipping tracing")
+    results["tracing"] = None
 
     return results
 
@@ -583,14 +447,6 @@ def record_fsm_transition(from_state: str, to_state: str) -> None:
             _metrics.fsm_state.labels(state=state).set(1 if state == to_state else 0)
 
 
-def record_emotion_shift(from_emotion: str, to_emotion: str) -> None:
-    """Record emotion shift metrics."""
-    if _metrics:
-        _metrics.emotion_shifts_total.labels(from_emotion=from_emotion, to_emotion=to_emotion).inc()
-        for emotion in ["MIRTH", "ANGER", "FEAR", "DISGUST", "PATHOS", "DEVOTION", "HEROISM", "WONDER", "TRANQUILITY"]:
-            _metrics.current_emotion.labels(emotion=emotion).set(1 if emotion == to_emotion else 0)
-
-
 def record_autonomous_trigger(mode: str, fired: bool) -> None:
     """Record autonomous trigger metrics."""
     if _metrics:
@@ -598,28 +454,10 @@ def record_autonomous_trigger(mode: str, fired: bool) -> None:
         _metrics.autonomous_triggers_total.labels(mode=mode, status=status).inc()
 
 
-def update_uptime(start_time: float) -> None:
-    """Update uptime metric."""
-    if _metrics:
-        _metrics.uptime_seconds.set(time.time() - start_time)
-
-
 def update_apm(apm: int) -> None:
     """Update current APM metric."""
     if _metrics:
         _metrics.current_apm.set(apm)
-
-
-def update_health_check(component: str, healthy: bool) -> None:
-    """Update health check metric."""
-    if _metrics:
-        _metrics.health_check_status.labels(component=component).set(1 if healthy else 0)
-
-
-def update_memory_facts(count: int) -> None:
-    """Update memory facts count."""
-    if _metrics:
-        _metrics.memory_facts_total.set(count)
 
 
 def refresh_live_gauges(apm=None, fsm_state=None, thought_pool_total=None) -> None:
@@ -638,12 +476,6 @@ def refresh_live_gauges(apm=None, fsm_state=None, thought_pool_total=None) -> No
             _metrics.fsm_state.labels(state=state).set(1 if state == fsm_state else 0)
     if thought_pool_total is not None:
         _metrics.thought_pool_size.labels(type="total").set(thought_pool_total)
-
-
-def update_thought_pool_size(pool_type: str, size: int) -> None:
-    """Update thought pool size."""
-    if _metrics:
-        _metrics.thought_pool_size.labels(type=pool_type).set(size)
 
 
 # =============================================================================
