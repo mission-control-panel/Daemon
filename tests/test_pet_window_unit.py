@@ -234,6 +234,63 @@ def test_open_settings_uses_current_mode(safe_pet_window):
     dlg.deleteLater()
 
 
+def test_seed_diary_marks_coalescer_dirty(safe_pet_window):
+    """Seeded diary entries must mark the coalescer dirty (B1)."""
+    class _FakeDiary:
+        def __init__(self):
+            self.entries = []
+
+        def read(self):
+            return None
+
+        def get_entries(self):
+            return list(self.entries)
+
+        def add_diary_entry(self, text, _ts=None):
+            self.entries.append({"content": text})
+            return True
+
+    class _FakeCoalescer:
+        def __init__(self):
+            self.kinds = []
+
+        def mark_dirty(self, kind):
+            self.kinds.append(kind)
+
+    window = safe_pet_window
+    window._diary_store = _FakeDiary()
+    window._initial_state = {"first_run_done": False}
+    coalescer = _FakeCoalescer()
+    window._write_coalescer = coalescer
+    window._refresh_rag_records = lambda: None
+    window._init_diary()
+    assert len(window._diary_store.entries) == 3
+    assert coalescer.kinds and all(k == "diary" for k in coalescer.kinds)
+
+
+def test_settings_log_level_consent_round_trips(safe_pet_window):
+    """allow_log_level_change=True in config reaches the dialog and
+    survives _save_settings instead of being reset to the default (B3)."""
+    from src.ui.settings_dialog import SettingsDialog
+    window = safe_pet_window
+    window._config.setdefault("consent", {})["allow_log_level_change"] = True
+    window._open_settings()
+    dlg = window.findChild(SettingsDialog)
+    assert dlg is not None
+    try:
+        assert dlg._cb_log_level_change.isChecked() is True
+        values = dlg.get_values()
+        assert values["allow_log_level_change"] is True
+        saved = {}
+        with patch("src.config.save_config", lambda cfg: saved.update(cfg)):
+            window._save_settings(values)
+        assert saved["consent"]["allow_log_level_change"] is True
+        assert window._config["consent"]["allow_log_level_change"] is True
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+
+
 def test_mode_manager_set_mode_silent_skips_callbacks():
     """Settings applies mode silently: the registered callback performs a
     shutdown sequence and must not fire from a settings save."""

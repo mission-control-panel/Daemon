@@ -35,6 +35,7 @@ class SettingsDialog(QDialog):
                  allow_mouse_interference: bool = False,
                  allow_keyboard_injection: bool = False,
                  allow_window_management: bool = False,
+                 allow_log_level_change: bool = False,
                  feature_pet_interaction: bool = True,
                  feature_memory_sync: bool = True,
                  feature_code_intelligence: bool = True,
@@ -177,6 +178,10 @@ class SettingsDialog(QDialog):
         self._cb_browser_redirection.setChecked(allow_browser_redirection)
         self._cb_browser_redirection.toggled.connect(self.value_changed.emit)
         tier2_layout.addWidget(self._cb_browser_redirection)
+        self._cb_log_level_change = QCheckBox("Allow log level change")
+        self._cb_log_level_change.setChecked(allow_log_level_change)
+        self._cb_log_level_change.toggled.connect(self.value_changed.emit)
+        tier2_layout.addWidget(self._cb_log_level_change)
         tab3_layout.addWidget(tier2)
 
         tier3 = QGroupBox("Tier 3: OS Write Access (High Risk - EXPERIMENTAL)")
@@ -483,6 +488,7 @@ class SettingsDialog(QDialog):
             "allow_mouse_interference": self._cb_mouse_interference.isChecked(),
             "allow_keyboard_injection": self._cb_keyboard_injection.isChecked(),
             "allow_window_management": self._cb_window_management.isChecked(),
+            "allow_log_level_change": self._cb_log_level_change.isChecked(),
             **{key: checkbox.isChecked() for key, checkbox in self._feature_checkboxes.items()},
             "LLM_PROVIDER": self._provider_combo.currentData(),
             "OLLAMA_URL": self._ollama_url_edit.text(),
