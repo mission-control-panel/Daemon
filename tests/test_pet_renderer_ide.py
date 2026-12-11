@@ -1,9 +1,6 @@
 """Tests for IDE visual rendering — teal body tint in IDE mode."""
 
-import pytest
-from unittest.mock import MagicMock, patch
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtGui import QPainter, QColor
 import sys
 
 # Ensure QApplication exists for Qt types
