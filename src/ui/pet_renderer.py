@@ -484,10 +484,6 @@ class PetRenderer:
                     sy = py + PET_HEIGHT // 2 - jump_y + int(25 * math.sin(rad))
                     painter.drawEllipse(QPointF(sx, sy), 3, 3)
 
-        # IDE mode: blinking terminal cursor overlay
-        if ctx.ide_mode:
-            self._draw_ide_cursor(painter, ctx)
-
         if ctx.render_coding_mode:
             self._draw_coding_badge(painter, ctx)
 
@@ -509,30 +505,6 @@ class PetRenderer:
         painter.setFont(font)
         painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, "<>")
         painter.restore()
-
-    def _draw_ide_cursor(self, painter: QPainter, ctx: RenderContext) -> None:
-        """Draw a blinking '|' terminal cursor in the bottom-right of the body."""
-        # Blink: visible for 500ms, hidden for 500ms (anim_tick is 33ms per tick)
-        # 500ms / 33ms ≈ 15 ticks per half-cycle
-        half_cycle = 15
-        if (ctx.anim_tick // half_cycle) % 2 == 1:
-            return  # hidden phase
-
-        size = int(32 * ctx.scale)
-        x = int(ctx.pet_x) + size // 2 - 4
-        y = int(ctx.pet_y) + size - 8
-
-        painter.save()
-        painter.setPen(QColor(0, 255, 200, 220))  # bright cyan-green, slightly transparent
-        font = painter.font()
-        font.setFamily("Consolas")
-        font.setPointSize(9)
-        font.setBold(True)
-        painter.setFont(font)
-        painter.drawText(x, y, "▋")
-        painter.restore()
-
-
 
     def _draw_overlay(self, painter: QPainter, ctx: RenderContext,
                       overlay: tuple) -> None:

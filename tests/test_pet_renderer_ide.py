@@ -1,9 +1,6 @@
-"""Tests for IDE visual rendering — teal tint and blinking cursor overlay."""
+"""Tests for IDE visual rendering — teal body tint in IDE mode."""
 
-import pytest
-from unittest.mock import MagicMock, patch
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtGui import QPainter, QColor
 import sys
 
 # Ensure QApplication exists for Qt types
@@ -58,55 +55,8 @@ def test_body_color_is_not_teal_normally():
     assert not (color.red() == 0 and color.green() == 206 and color.blue() == 209)
 
 
-def test_draw_ide_cursor_collects_no_error_in_visible_phase():
-    """Verify _draw_ide_cursor doesn't crash during the visible blink phase."""
+def test_no_ide_cursor_overlay():
+    """Regression: the blinking terminal cursor on the pet's face was removed
+    by user request — the renderer must not draw it in IDE mode."""
     renderer = PetRenderer()
-    ctx = _make_ctx(ide_mode=True, anim_tick=0)
-    painter = MagicMock(spec=QPainter)
-    try:
-        renderer._draw_ide_cursor(painter, ctx)
-    except Exception as e:
-        pytest.fail(f"_draw_ide_cursor raised an exception: {e}")
-
-
-def test_draw_ide_cursor_silent_in_hidden_phase():
-    """Verify _draw_ide_cursor returns early during the hidden blink phase."""
-    renderer = PetRenderer()
-    ctx = _make_ctx(ide_mode=True, anim_tick=15)  # half_cycle=15, so 15//15 % 2 == 1 → hidden
-    painter = MagicMock(spec=QPainter)
-    renderer._draw_ide_cursor(painter, ctx)
-    # No save/restore calls means it returned early
-    assert painter.save.call_count == 0
-
-
-def test_draw_ide_cursor_returns_early_when_not_ide_mode():
-    renderer = PetRenderer()
-    ctx = _make_ctx(ide_mode=False)
-    painter = MagicMock(spec=QPainter)
-    # Should not crash even though there's no IDE mode
-    try:
-        renderer._draw_ide_cursor(painter, ctx)
-    except Exception as e:
-        pytest.fail(f"raised: {e}")
-
-
-def test_draw_ide_cursor_handles_float_coords():
-    """Regression: pet_x/pet_y are floats at runtime; drawText needs int args.
-
-    Uses a REAL QPainter so the drawText(int, int, str) signature is enforced
-    (a MagicMock would silently swallow the float args and miss the crash).
-    """
-    from PyQt6.QtGui import QPixmap
-
-    renderer = PetRenderer()
-    # Non-integer coordinates mirror the real FSM physics output
-    ctx = _make_ctx(ide_mode=True, anim_tick=0, pet_x=100.7, pet_y=42.3)
-    pixmap = QPixmap(200, 200)
-    painter = QPainter(pixmap)
-    try:
-        renderer._draw_ide_cursor(painter, ctx)
-    except TypeError as e:
-        painter.end()
-        pytest.fail(f"_draw_ide_cursor rejected float coords: {e}")
-    finally:
-        painter.end()
+    assert not hasattr(renderer, "_draw_ide_cursor")
