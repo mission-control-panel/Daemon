@@ -1,5 +1,13 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — Audit backlog executed via SDD (branch task-65-audit-fixes, 6 task batches + final fix wave)
+
+- All 20 numbered audit items + smaller items + U1/U2/U3 implemented with per-batch implementer→review gates (fix rounds: T1 overlay regression, T2 symlink deny, T4 release GH_REPO/hash-throw/skill-sync; final whole-branch review found 3 cross-task Important bugs — multi-monitor perch coord mix, scaled-pet clamps, typing sampling-path leak — fixed in one wave + scoped re-review clean).
+- Highlights beyond fixes: `mcp>=2.3.0,<3.0.0` migration landed (MCPServer, Host guard wraps whole ASGI app incl. /health+/metrics; live probe 200/403/denied, 29 tools); multi-monitor roaming (union rect, local coords); release workflow gated test→build+smoke→publish with installer asset; ffmpeg pinned 9.1 + SHA256 verified, throw-on-mismatch (PATH fallback only for network failures); pydub deleted; runtime config untracked.
+- Final verification: full suite **1185 passed, 2 skipped, 40.06s** (under 50s gate, daemon stopped); packaged build exit 0 + smoke PASS on mcp 2.x deps (ffmpeg bundled verified); Daemon relaunched from new dist.
+- Deferred minors shipped (final-review triage): dash/float tests, trailing-escape glitch, screen-cache expiry race, updater dest cleanup, particle fringe (fixed in wave), 1px clamp truncation at odd scales, drag inequality tests, no Settings toggle for allow_memory_read (hand-edit JSON, fail-closed default).
+- NOT RUN: live 2nd-monitor roaming, live opencode→mcp2 SSE handshake (TestClient + standalone probe only), first-tag release run, live GUI at scale≠1.
+
 ## 2026-12-13 — Audit fixes Task 6: cleanup smaller items (branch task-65-audit-fixes)
 
 - 30fps repaint: `_tick` partial `update(union(prev/curr pet rect, prev/curr bubble rect) ± max(48,_pet_height))` instead of unconditional full update; repaint skipped entirely in steady SLEEP with no bubble (Zzz pulse freezes — brief-mandated); full-update fallback only for a bubble never yet painted. Bubble wrap cached per-renderer keyed by `(text,width)` (cap 16). `_tick`/`_master_tick` crashes log via `_log_tick_exception` at most once/sec per (where,type,message).
