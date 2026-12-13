@@ -1,5 +1,11 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — Audit fixes Task 6: cleanup smaller items (branch task-65-audit-fixes)
+
+- 30fps repaint: `_tick` partial `update(union(prev/curr pet rect, prev/curr bubble rect) ± max(48,_pet_height))` instead of unconditional full update; repaint skipped entirely in steady SLEEP with no bubble (Zzz pulse freezes — brief-mandated); full-update fallback only for a bubble never yet painted. Bubble wrap cached per-renderer keyed by `(text,width)` (cap 16). `_tick`/`_master_tick` crashes log via `_log_tick_exception` at most once/sec per (where,type,message).
+- Dead surfaces deleted (grep-verified zero prod callers in src/+daemon.py+plugins/+scripts/): `EmotionAnimator.get_transform` stub, context-manager `build_static_block`/`build_dynamic_block` (`_xml_escape` kept), `OllamaManager._ensure_model` no-op + its `start()` call, `_run_ollama_command`, `OllamaWorker._normalize_item`/`_get_user_nickname`. Tests of deleted surfaces removed; incidental animator transform asserts stripped from 5 surviving tests; normalize test retargeted to `response_parsing.normalize_item`.
+- Verification: 4 new tests RED→GREEN; full suite 1153 passed, 2 skipped in 31.85s on final HEAD. Commits `6d75fcb`, `95c8b90`, `fa56e2d`. Report: `.superpowers/sdd/TODO/task-6-report.md`. NOT RUN: live GUI visual check of partial repaint, packaged build/smoke.
+
 ## 2026-12-13 — Audit fixes Task 4: build/release/docs/deps (branch task-65-audit-fixes, items 4,6,14 + smaller + U3)
 
 - ffmpeg pinned: build.ps1 downloads versioned Gyan 9.1 essentials zip, verifies recorded SHA256 `b9bbbb…58fd` (matches upstream `.sha256`; extracted exe byte-identical to staged bin/), throws if download+PATH staging both fail; spec bundles `.opencode/plugins`. Release workflow: test→build(ffmpeg assert+smoke+Inno installer asset)→publish needs chain; installer always rebuilds (no stale-exe guard) + Inno `[Code]` warns when `opencode.exe` missing from PATH.
