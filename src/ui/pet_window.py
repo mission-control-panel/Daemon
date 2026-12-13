@@ -1266,6 +1266,7 @@ class PetWindow(QWidget):
             from PyQt6.QtCore import QMetaObject, Qt, Q_ARG
 
             upd = check_for_update()
+            self._pending_update_digest = upd.get("digest") if upd else None
             if upd:
                 QMetaObject.invokeMethod(
                     self, "_show_update_found", Qt.ConnectionType.QueuedConnection,
@@ -1304,7 +1305,7 @@ class PetWindow(QWidget):
 
         dest = Path(tempfile.gettempdir()) / "Daemon-update" / Path(url.split("?")[0]).name
         try:
-            download_update(url, dest)
+            download_update(url, dest, digest=getattr(self, "_pending_update_digest", None))
         except Exception as exc:
             logger.warning("Update download failed: %s", type(exc).__name__)
             QMetaObject.invokeMethod(
