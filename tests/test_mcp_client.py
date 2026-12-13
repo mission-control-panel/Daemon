@@ -95,19 +95,39 @@ def test_get_tool_schema_is_cached():
 def test_get_tool_schema_returns_empty_on_failure_no_hang():
     """A broken/slow MCP server (e.g. a zombie holding port 4097) must not
     hang the worker thread forever — the call is bounded by a timeout and the
-    schema falls back to [] so the LLM request still proceeds."""
+    schema falls back to [] so the LLM request still proceeds. The empty
+    cache is retried only after the failure TTL (audit #13), not forever
+    and not on every call."""
     import asyncio
 
-    client = DaemonMCPClient("http://127.0.0.1:4097/sse")
+    now = [1000.0]
+    client = DaemonMCPClient("http://127.0.0.1:4097/sse", clock=lambda: now[0])
+    calls = []
 
     def _boom(*a, **k):
+        calls.append(1)
         raise asyncio.TimeoutError("simulated dead server")
 
     client.list_tools = _boom
     schema = client.get_tool_schema()
     assert schema == [], "dead MCP server must fall back to empty schema"
-    # Second call must not retry the failing fetch (cached empty result).
+    assert len(calls) == 1
+    # Within the TTL the cached empty result is served without refetching.
     assert client.get_tool_schema() == []
+    now[0] += 29
+    assert client.get_tool_schema() == []
+    assert len(calls) == 1
+    # After the TTL the fetch is retried (still failing here).
+    now[0] += 2
+    assert client.get_tool_schema() == []
+    assert len(calls) == 2
+    # Recovery: once the server is back, the post-TTL retry picks up tools.
+    client.list_tools = lambda: [{"type": "function", "function": {"name": "recovered"}}]
+    now[0] += 31
+    recovered = client.get_tool_schema()
+    assert recovered[0]["function"]["name"] == "recovered"
+    # Successful cache is then served without refetching.
+    assert client.get_tool_schema() is recovered
 
 
 @patch("src.config.config_get", side_effect=lambda key: {
