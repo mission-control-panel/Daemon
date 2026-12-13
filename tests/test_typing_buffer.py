@@ -153,6 +153,32 @@ class TestTypingBuffer:
         buf._on_press(KeyCode.from_char('d'))
         assert list(buf._buffer) == ['c', 'd']
 
+    def test_get_context_clears_on_window_switch_without_keypress(self, qapp):
+        """Sampling via get_context() after a switch (no keystroke yet in the
+        new window) must not leak the previous window's buffer."""
+        from src.system.typing_buffer import TypingBuffer
+        hwnd = [111]
+        buf = TypingBuffer(foreground_hwnd_provider=lambda: hwnd[0])
+        buf._on_press(KeyCode.from_char('a'))
+        buf._on_press(KeyCode.from_char('b'))
+        assert buf.get_context() == "Recent Typing:\n  > ab"  # same window
+        hwnd[0] = 222
+        assert buf.get_context() == ""
+
+    def test_get_context_unknown_hwnd_leaves_buffer(self, qapp):
+        """Fail-open: hwnd 0 / provider exception leaves buffer untouched,
+        matching the _on_press path."""
+        from src.system.typing_buffer import TypingBuffer
+        hwnd = [111]
+        buf = TypingBuffer(foreground_hwnd_provider=lambda: hwnd[0])
+        buf._on_press(KeyCode.from_char('x'))
+        hwnd[0] = 0
+        assert buf.get_context() == "Recent Typing:\n  > x"
+        def _boom():
+            raise RuntimeError("nope")
+        buf._foreground_hwnd_provider = _boom
+        assert buf.get_context() == "Recent Typing:\n  > x"
+
     def test_get_context_truncates(self, qapp):
         buf = _make_buffer()
         for _ in range(100):

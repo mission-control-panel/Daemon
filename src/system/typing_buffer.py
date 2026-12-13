@@ -76,6 +76,9 @@ class TypingBuffer(QObject):
                 logger.debug("TypingBuffer idle timeout: clearing %d chars", len(self._buffer))
                 self._buffer.clear()
             return ""
+        # Sampling path must not leak across windows either: same fail-open
+        # clear as _on_press (unknown hwnd/exception leaves buffer intact).
+        self._clear_on_window_switch()
         if not self._buffer:
             return ""
         text = "".join(self._buffer)
