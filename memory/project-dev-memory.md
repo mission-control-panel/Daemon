@@ -1,5 +1,11 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — Roadmap: auto-updater (branch task-61-auto-updater)
+
+- New `src/system/auto_updater.py`: `APP_VERSION="0.1.0"`, checks `releases/latest` on `mission-control-panel/Daemon`, prefers `.exe` asset over `.zip`, fail-soft `None` on any error; streamed `download_update`. Manual-only via context menu "Check for Updates" → background thread → bubble/`QMessageBox` → install (exe: launch installer + quit; zip: extract + instruct). No boot-time network check.
+- `.github/workflows/release.yml`: on `v*.*.*` tag, Windows build via `build.ps1` (bundles ffmpeg), zip `Daemon-<tag>-windows.zip`, `gh release create`. No release exists yet — workflow unproven until first tag (YAML parsed OK locally).
+- Verification: updater/menu/pet-window/docs tests pass.
+
 ## 2026-12-13 — Roadmap: onboarding wizard (branch task-60-onboarding-wizard)
 
 - `#58` FFmpeg bundling merged (`f64ecf3`); its CI hit a real regression (locator early-return broke the mocked decode test on ffmpeg-less CI) — fixed forward in `#59` (`30d3636`, bare-name fallback, CI green). Lesson recorded: verify CI checks exit before merging.

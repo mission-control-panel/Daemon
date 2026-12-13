@@ -1,0 +1,61 @@
+# tests/test_auto_updater.py
+from src.system.auto_updater import check_for_update, download_update, parse_version
+
+
+def test_parse_version():
+    assert parse_version("v1.2.3") == (1, 2, 3)
+    assert parse_version("1.2") == (1, 2, 0)
+    assert parse_version("v0.10.0") > parse_version("v0.9.9")
+
+
+class _Resp:
+    def __init__(self, payload, status=200):
+        self._payload = payload
+        self.status_code = status
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code != 200:
+            raise RuntimeError(self.status_code)
+
+    def iter_content(self, chunk_size=8192):
+        yield b"chunk1"
+        yield b"chunk2"
+
+
+def _release(assets):
+    return {"tag_name": "v9.9.9", "assets": [
+        {"name": n, "browser_download_url": f"https://example.test/{n}"} for n in assets
+    ]}
+
+
+def test_check_prefers_installer_asset():
+    upd = check_for_update(current="0.1.0", fetcher=lambda url, timeout: _Resp(
+        _release(["Daemon-v9.9.9-windows.zip", "DaemonSetup-v9.9.9.exe"])))
+    assert upd is not None
+    assert upd["version"] == "9.9.9"
+    assert upd["url"].endswith(".exe")
+
+
+def test_check_zip_fallback_and_up_to_date():
+    upd = check_for_update(current="0.1.0", fetcher=lambda url, timeout: _Resp(
+        _release(["Daemon-v9.9.9-windows.zip"])))
+    assert upd["url"].endswith(".zip")
+    assert check_for_update(current="9.9.9", fetcher=lambda url, timeout: _Resp(
+        _release(["DaemonSetup-v9.9.9.exe"]))) is None
+
+
+def test_check_fail_soft():
+    def boom(url, timeout):
+        raise ConnectionError("offline")
+
+    assert check_for_update(current="0.1.0", fetcher=boom) is None
+    assert check_for_update(current="0.1.0", fetcher=lambda u, timeout: _Resp({}, 404)) is None
+
+
+def test_download_writes_bytes(tmp_path):
+    dest = tmp_path / "DaemonSetup.exe"
+    download_update("https://example.test/x.exe", dest, fetcher=lambda url, timeout=10, stream=True: _Resp(None))
+    assert dest.read_bytes() == b"chunk1chunk2"

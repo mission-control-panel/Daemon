@@ -1,0 +1,39 @@
+name: Release
+
+# Tag a release: git tag v0.1.0 && git push origin v0.1.0
+# Builds the packaged exe (incl. bundled ffmpeg via build.ps1) and attaches
+# Daemon-<tag>-windows.zip to a GitHub Release. The in-app updater
+# (src/system/auto_updater.py) reads the latest release assets.
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Install dependencies
+        run: py -m pip install -r requirements.txt
+      - name: Build packaged exe (stages bundled ffmpeg)
+        run: powershell -ExecutionPolicy Bypass -File build.ps1
+      - name: Zip packaged app
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          Compress-Archive -Path 'dist/Daemon/*' -DestinationPath "Daemon-$tag-windows.zip"
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release create $tag "Daemon-$tag-windows.zip" --title "Daemon $tag" --generate-notes
