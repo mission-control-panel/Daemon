@@ -214,10 +214,10 @@ class TTSWorker(QThread):
         """Decode edge-tts MP3 without pydub's removed Python 3.14 audioop module."""
         try:
             audio_source.seek(0)
-            ffmpeg = find_ffmpeg()
-            if ffmpeg is None:
-                logger.warning("FFmpeg MP3 decode failed: ffmpeg not found (bundled or PATH)")
-                return None
+            # Fall back to bare name: keeps mocked/PATH-only environments working
+            # (subprocess raises OSError -> caught below -> None) when no
+            # bundled ffmpeg was staged at build time.
+            ffmpeg = find_ffmpeg() or "ffmpeg"
             completed = subprocess.run(
                 [
                     ffmpeg,

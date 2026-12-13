@@ -53,3 +53,22 @@ def test_decode_result_uses_locator(monkeypatch):
     worker = tw.TTSWorker.__new__(tw.TTSWorker)
     worker._decode_mp3_with_ffmpeg(io.BytesIO(b"mp3"))
     assert seen["argv0"] == "C:/bundled/ffmpeg.exe"
+
+
+def test_decode_falls_back_to_bare_ffmpeg_name(monkeypatch):
+    # CI runners have no ffmpeg on PATH and mock subprocess.run; the decode
+    # must still attempt the bare name (old behavior) instead of bailing out.
+    import io
+    from src.system import tts_worker as tw
+
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen["argv0"] = argv[0]
+        raise RuntimeError("stop after capture")
+
+    monkeypatch.setattr(tw, "find_ffmpeg", lambda: None)
+    monkeypatch.setattr(tw.subprocess, "run", fake_run)
+    worker = tw.TTSWorker.__new__(tw.TTSWorker)
+    worker._decode_mp3_with_ffmpeg(io.BytesIO(b"mp3"))
+    assert seen["argv0"] == "ffmpeg"
