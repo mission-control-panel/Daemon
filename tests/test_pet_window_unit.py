@@ -119,8 +119,9 @@ def test_drag_clamps_to_screen_bounds(safe_pet_window):
             Qt.KeyboardModifier.NoModifier,
         )
         safe_pet_window.mouseMoveEvent(event)
-        assert safe_pet_window._pet_x >= 0, f"pet_x={safe_pet_window._pet_x} should be >= 0"
-        assert safe_pet_window._pet_y >= 0, f"pet_y={safe_pet_window._pet_y} should be >= 0"
+        _scr = safe_pet_window._local_screen_rect()
+        assert safe_pet_window._pet_rect().left() >= _scr.left()
+        assert safe_pet_window._pet_rect().top() >= _scr.top()
 
         safe_pet_window._pet_x = 100
         safe_pet_window._pet_y = 100
@@ -132,10 +133,8 @@ def test_drag_clamps_to_screen_bounds(safe_pet_window):
             Qt.KeyboardModifier.NoModifier,
         )
         safe_pet_window.mouseMoveEvent(event2)
-        max_x = 1920 - PET_WIDTH
-        max_y = 1080 - PET_HEIGHT
-        assert safe_pet_window._pet_x <= max_x, f"pet_x={safe_pet_window._pet_x} should be <= {max_x}"
-        assert safe_pet_window._pet_y <= max_y, f"pet_y={safe_pet_window._pet_y} should be <= {max_y}"
+        assert safe_pet_window._pet_rect().right() <= _scr.right()
+        assert safe_pet_window._pet_rect().bottom() <= _scr.bottom()
 
 
 @pytest.mark.fast
@@ -841,3 +840,107 @@ def test_forced_sleep_toggle_reaches_fsm_context(safe_pet_window):
     assert w._idle_seconds == 0
     w._forced_sleep = True
     assert w._build_fsm_context().forced_sleep is True
+
+
+@pytest.mark.parametrize("scale", [0.5, 2.0])
+def test_ground_y_aligns_scaled_bottom_to_screen_bottom(safe_pet_window, scale):
+    """Ground must be derived from the scaled rect: its bottom == screen bottom
+    (GROUND_PADDING_PX=0), not _pet_y == bottom - unscaled PET_HEIGHT."""
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    w._pet_x = 100
+    w._pet_y = w._compute_ground_y()
+    assert w._pet_rect().bottom() == w._screen_rect.bottom()
+
+
+@pytest.mark.parametrize("scale", [0.5, 2.0])
+def test_window_perch_ground_aligns_scaled_bottom_to_window_top(safe_pet_window, scale):
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    w._pet_x, w._pet_y = 200, 0
+    w._update_ground_y(rect=(0, 400, 900, 700))
+    w._pet_y = w._ground_y
+    assert w._pet_rect().bottom() == 399  # window top (exclusive) - 1
+
+
+@pytest.mark.parametrize("scale", [0.5, 1.0, 2.0])
+def test_perimeter_right_edge_aligns_scaled_rect(safe_pet_window, scale):
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    w._perimeter_edge, w._perimeter_facing = "bottom", "right"
+    w._pet_x, w._pet_y = 5000, 100
+    with patch("src.ui.pet_window.random.random", return_value=0.99):
+        w._tick_perimeter()
+    assert w._pet_rect().right() == w._screen_rect.right()
+    assert w._perimeter_edge == "right"
+
+
+@pytest.mark.parametrize("scale", [0.5, 1.0, 2.0])
+def test_perimeter_bottom_edge_aligns_scaled_rect(safe_pet_window, scale):
+    """Bottom clamp must use scaled HEIGHT (old code used PET_WIDTH)."""
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    w._perimeter_edge, w._perimeter_facing = "right", "down"
+    w._pet_x, w._pet_y = 100, 5000
+    with patch("src.ui.pet_window.random.random", return_value=0.99):
+        w._tick_perimeter()
+    assert w._pet_rect().bottom() == w._screen_rect.bottom()
+    assert w._perimeter_edge == "bottom"
+
+
+@pytest.mark.parametrize("scale", [0.5, 2.0])
+def test_fall_onto_window_lands_scaled_bottom_on_window_top(safe_pet_window, scale):
+    from PyQt6.QtCore import QRect
+    from src.pet_fsm import PetState
+    from src.constants import PET_HEIGHT
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    dy = int((PET_HEIGHT - w._pet_height) / 2)
+    w._fsm.current_state = PetState.FALLING
+    w._fall_velocity = 5.0
+    w._pet_x, w._pet_y = 200, 400 - dy - w._pet_height
+    w._apply_physics(PetState.FALLING, 33, w_rect=(0, 400, 900, 700))
+    assert w._pet_rect().bottom() == 399
+    assert w._pet_y == w._ground_y
+
+
+@pytest.mark.parametrize("scale", [0.5, 2.0])
+def test_wander_target_max_keeps_scaled_rect_on_screen(safe_pet_window, scale, monkeypatch):
+    from PyQt6.QtCore import QRect
+    from src.pet_fsm import PetState
+    from src.constants import PET_WIDTH
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    w._fsm.current_state = PetState.IDLE
+    w._wander_timer_remaining = 0
+    w._pinned = False
+    dx = int((PET_WIDTH - w._pet_width) / 2)
+    monkeypatch.setattr("src.ui.pet_window.random.randint", lambda a, b: b)
+    w._build_fsm_context()
+    assert w._wander_target_x == w._screen_rect.right() - dx - w._pet_width + 1
+
+
+@pytest.mark.parametrize("scale", [0.5, 2.0])
+def test_teleport_max_keeps_scaled_rect_on_screen(safe_pet_window, scale, monkeypatch):
+    from PyQt6.QtCore import QRect
+    from types import SimpleNamespace
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    action = SimpleNamespace(name="teleport", elapsed_ms=400, duration_ms=1100,
+                             _position_applied=False, _origin_x=None, _origin_y=None)
+    monkeypatch.setattr(w._action_layer, "get_active", lambda: [action])
+    monkeypatch.setattr("src.ui.pet_window.random.randint", lambda a, b: b)
+    w._apply_action_positions()
+    assert w._pet_rect().right() == w._screen_rect.right()
+    assert w._pet_rect().bottom() == w._screen_rect.bottom()

@@ -109,7 +109,7 @@ def test_perimeter_clamps_to_union_not_primary(safe_pet_window):
     win._pet_y = 100
     with patch("src.ui.pet_window.random.random", return_value=0.99):
         win._tick_perimeter()
-    assert win._pet_x == 4480 - 1 - PET_WIDTH  # right() == width-1 (local)
+    assert win._pet_rect().right() == 4480 - 1  # scaled rect right == scr.right()
     assert win._perimeter_edge == "right"
 
 
@@ -125,6 +125,17 @@ def test_logical_window_rect_is_local_to_union(safe_pet_window):
                return_value=(-1500, 100, -500, 600)):
         rect = win._get_logical_window_rect()
     assert rect == (420, 100, 1420, 600)
+
+
+def test_screen_refresh_clamp_keeps_scaled_rect_on_screen(safe_pet_window):
+    """T5 refresh clamp must use the scaled rect, not unscaled PET dims."""
+    win = safe_pet_window
+    win._pet_scale = 2.0
+    win._pet_x, win._pet_y = 99999, 99999
+    with _patched_screens():
+        win._on_screen_geometry_changed()
+    assert win._pet_rect().right() == win._screen_rect.right()
+    assert win._pet_rect().bottom() == win._screen_rect.bottom()
 
 
 def test_input_field_x_clamps_to_union(safe_pet_window):

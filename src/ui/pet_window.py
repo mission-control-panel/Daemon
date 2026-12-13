@@ -574,8 +574,9 @@ class PetWindow(QWidget):
             self._pet_x += old_origin.x() - geom.left()
             self._pet_y += old_origin.y() - geom.top()
             sr = self._screen_rect
-            self._pet_x = max(sr.left(), min(self._pet_x, sr.left() + sr.width() - PET_WIDTH))
-            self._pet_y = max(sr.top(), min(self._pet_y, sr.top() + sr.height() - PET_HEIGHT))
+            dx, dy = self._pet_rect_dx, self._pet_rect_dy
+            self._pet_x = max(sr.left() - dx, min(self._pet_x, sr.right() - dx - self._pet_width + 1))
+            self._pet_y = max(sr.top() - dy, min(self._pet_y, sr.bottom() - dy - self._pet_height + 1))
 
     def _on_screen_geometry_changed(self, *args) -> None:
         for a in args:  # newly added screen: hook its geometry signals too
@@ -586,7 +587,10 @@ class PetWindow(QWidget):
 
     def _compute_ground_y(self) -> int:
         screen = self._screen_rect
-        return screen.bottom() - PET_HEIGHT - GROUND_PADDING_PX
+        # _pet_y where the SCALED rect's bottom sits GROUND_PADDING_PX above
+        # the screen bottom (painter scales about the pet center).
+        return (screen.bottom() - GROUND_PADDING_PX
+                - self._pet_rect_dy - self._pet_height + 1)
 
     def _get_logical_window_rect(self):
         try:
@@ -617,7 +621,7 @@ class PetWindow(QWidget):
             pet_center_x = self._pet_x + PET_WIDTH // 2
             # Ensure window is valid and not maximized at negative coords
             if 0 < top <= base_ground and left <= pet_center_x <= right:
-                self._ground_y = top - PET_HEIGHT
+                self._ground_y = top - self._pet_rect_dy - self._pet_height
 
         if self._pet_y > base_ground:
             self._pet_y = base_ground
@@ -1657,16 +1661,17 @@ class PetWindow(QWidget):
             # Perched Check
             is_perched = False
             if current_rect:
-                if self._pet_y == self._ground_y and self._ground_y == current_rect[1] - PET_HEIGHT:
+                if self._pet_y == self._ground_y and self._ground_y == current_rect[1] - self._pet_rect_dy - self._pet_height:
                     is_perched = True
-            
+
             # Wandering Constraints
             if is_perched and current_rect and self._fsm.current_state in (PetState.IDLE, PetState.PERIMETER):
                 w_left, _, w_right, _ = current_rect
-                if self._pet_x < w_left:
-                    self._pet_x = w_left
-                elif self._pet_x > w_right - PET_WIDTH:
-                    self._pet_x = w_right - PET_WIDTH
+                dx = self._pet_rect_dx
+                if self._pet_x < w_left - dx:
+                    self._pet_x = w_left - dx
+                elif self._pet_x > w_right - dx - self._pet_width:
+                    self._pet_x = w_right - dx - self._pet_width
             
             # Seeking & The Super Jump
             if current_rect and self._fsm.current_state not in (PetState.DRAGGED, PetState.FALLING):
@@ -1771,9 +1776,10 @@ class PetWindow(QWidget):
                 wander_due = True
                 self._wander_timer_remaining = random.randint(15000, 45000)
                 _sr = self._local_screen_rect()
+                _dx = self._pet_rect_dx
                 self._wander_target_x = random.randint(
-                    _sr.left(),
-                    max(_sr.left(), _sr.left() + _sr.width() - PET_WIDTH)
+                    _sr.left() - _dx,
+                    max(_sr.left() - _dx, _sr.right() - _dx - self._pet_width + 1)
                 )
                 self._wander_direction = 1 if self._wander_target_x > self._pet_x else -1
 
@@ -1824,6 +1830,15 @@ class PetWindow(QWidget):
     def _pet_height(self) -> int:
         return int(PET_HEIGHT * getattr(self, '_pet_scale', 1.0))
 
+    @property
+    def _pet_rect_dx(self) -> int:
+        # Scaled rect's left offset from _pet_x (painter scales about center).
+        return int((PET_WIDTH - self._pet_width) / 2)
+
+    @property
+    def _pet_rect_dy(self) -> int:
+        return int((PET_HEIGHT - self._pet_height) / 2)
+
     def _pet_rect(self) -> QRect:
         # Painter scales about the pet center, so the hit rect must too.
         return QRect(
@@ -1857,16 +1872,17 @@ class PetWindow(QWidget):
             if w_rect and self._fall_velocity >= 0:
                 w_left, w_top, w_right, w_bottom = w_rect
                 pet_center_x = self._pet_x + PET_WIDTH // 2
-                if w_left <= pet_center_x <= w_right and -5.0 <= (self._pet_y + PET_HEIGHT) - w_top <= max(5.0, self._fall_velocity + 5.0):
+                dy = self._pet_rect_dy
+                if w_left <= pet_center_x <= w_right and -5.0 <= (self._pet_y + dy + self._pet_height) - w_top <= max(5.0, self._fall_velocity + 5.0):
                     if self._fall_velocity > 10.0:
-                        self._pet_y = w_top - PET_HEIGHT
+                        self._pet_y = w_top - dy - self._pet_height
                         self._pending_bounce_velocity = -self._fall_velocity * 0.3
                         self._bounce_delay_ms = 120
                         self._fall_velocity = 0.0
                     else:
-                        self._pet_y = w_top - PET_HEIGHT
+                        self._pet_y = w_top - dy - self._pet_height
                         self._fall_velocity = 0.0
-                        self._ground_y = w_top - PET_HEIGHT
+                        self._ground_y = w_top - dy - self._pet_height
                         landed = True
 
             if not landed and self._pet_y >= self._ground_y and self._fall_velocity >= 0:
@@ -1895,17 +1911,21 @@ class PetWindow(QWidget):
         edge = self._perimeter_edge
         facing = self._perimeter_facing
         speed = int(WANDER_SPEED_PX * self._pet_speed_multiplier * speed_multiplier)
+        # Clamp the scaled rect to the screen edges, not the unscaled anchor box.
+        ox, oy = self._pet_rect_dx, self._pet_rect_dy
+        min_x, max_x = scr.left() - ox, scr.right() - ox - self._pet_width + 1
+        min_y, max_y = scr.top() - oy, scr.bottom() - oy - self._pet_height + 1
 
         if edge == "bottom":
             dx = speed if facing == "right" else -speed
             self._pet_x += dx
-            if self._pet_x + PET_WIDTH >= scr.right():
-                self._pet_x = scr.right() - PET_WIDTH
+            if self._pet_x >= max_x:
+                self._pet_x = max_x
                 self._perimeter_edge = "right"
                 self._perimeter_facing = "up"
                 self._maybe_fall_off_edge(scr)
-            elif self._pet_x <= scr.left():
-                self._pet_x = scr.left()
+            elif self._pet_x <= min_x:
+                self._pet_x = min_x
                 self._perimeter_edge = "left"
                 self._perimeter_facing = "up"
                 self._maybe_fall_off_edge(scr)
@@ -1913,13 +1933,13 @@ class PetWindow(QWidget):
         elif edge == "right":
             dy = -speed if facing == "up" else speed
             self._pet_y += dy
-            if self._pet_y <= scr.top():
-                self._pet_y = scr.top()
+            if self._pet_y <= min_y:
+                self._pet_y = min_y
                 self._perimeter_edge = "top"
                 self._perimeter_facing = "left"
                 self._maybe_fall_off_edge(scr)
-            elif self._pet_y + PET_WIDTH >= scr.bottom():
-                self._pet_y = scr.bottom() - PET_WIDTH
+            elif self._pet_y >= max_y:
+                self._pet_y = max_y
                 self._perimeter_edge = "bottom"
                 self._perimeter_facing = "left"
                 self._maybe_fall_off_edge(scr)
@@ -1927,13 +1947,13 @@ class PetWindow(QWidget):
         elif edge == "top":
             dx = speed if facing == "right" else -speed
             self._pet_x += dx
-            if self._pet_x + PET_WIDTH >= scr.right():
-                self._pet_x = scr.right() - PET_WIDTH
+            if self._pet_x >= max_x:
+                self._pet_x = max_x
                 self._perimeter_edge = "right"
                 self._perimeter_facing = "down"
                 self._maybe_fall_off_edge(scr)
-            elif self._pet_x <= scr.left():
-                self._pet_x = scr.left()
+            elif self._pet_x <= min_x:
+                self._pet_x = min_x
                 self._perimeter_edge = "left"
                 self._perimeter_facing = "down"
                 self._maybe_fall_off_edge(scr)
@@ -1941,13 +1961,13 @@ class PetWindow(QWidget):
         elif edge == "left":
             dy = -speed if facing == "up" else speed
             self._pet_y += dy
-            if self._pet_y <= scr.top():
-                self._pet_y = scr.top()
+            if self._pet_y <= min_y:
+                self._pet_y = min_y
                 self._perimeter_edge = "top"
                 self._perimeter_facing = "right"
                 self._maybe_fall_off_edge(scr)
-            elif self._pet_y + PET_WIDTH >= scr.bottom():
-                self._pet_y = scr.bottom() - PET_WIDTH
+            elif self._pet_y >= max_y:
+                self._pet_y = max_y
                 self._perimeter_edge = "bottom"
                 self._perimeter_facing = "right"
                 self._maybe_fall_off_edge(scr)
@@ -2004,8 +2024,9 @@ class PetWindow(QWidget):
                 self._pet_y += screen_geom.top() - rect.top()
             elif rect.bottom() > screen_geom.bottom():
                 self._pet_y -= rect.bottom() - screen_geom.bottom()
-            self._pet_x = max(screen_geom.left(), min(self._pet_x, screen_geom.left() + screen_geom.width() - PET_WIDTH))
-            self._pet_y = max(screen_geom.top(), min(self._pet_y, screen_geom.top() + screen_geom.height() - PET_HEIGHT))
+            _dx, _dy = self._pet_rect_dx, self._pet_rect_dy
+            self._pet_x = max(screen_geom.left() - _dx, min(self._pet_x, screen_geom.right() - _dx - self._pet_width + 1))
+            self._pet_y = max(screen_geom.top() - _dy, min(self._pet_y, screen_geom.bottom() - _dy - self._pet_height + 1))
             self.update()
 
     def mouseReleaseEvent(self, event) -> None:
@@ -3244,8 +3265,9 @@ class PetWindow(QWidget):
                 if t >= 350 and not action._position_applied:
                     action._position_applied = True
                     screen = self._local_screen_rect()
-                    rx = random.randint(screen.left(), max(screen.left(), screen.left() + screen.width() - self._pet_width))
-                    ry = random.randint(screen.top(), max(screen.top(), screen.top() + screen.height() - self._pet_height))
+                    _dx, _dy = self._pet_rect_dx, self._pet_rect_dy
+                    rx = random.randint(screen.left() - _dx, max(screen.left() - _dx, screen.right() - _dx - self._pet_width + 1))
+                    ry = random.randint(screen.top() - _dy, max(screen.top() - _dy, screen.bottom() - _dy - self._pet_height + 1))
                     self._pet_x = rx
                     self._pet_y = ry
 
