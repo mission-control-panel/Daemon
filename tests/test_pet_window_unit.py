@@ -632,6 +632,39 @@ def test_remember_empty_value_rejected_with_feedback(safe_pet_window, tmp_path):
 
 
 @pytest.mark.fast
+def test_jump_action_offsets_are_absolute_not_accumulating(safe_pet_window):
+    from src.action_layer import ActiveAction
+
+    w = safe_pet_window
+    w._pet_x, w._pet_y = 200, 400
+    action = ActiveAction(name="jump", duration_ms=800)
+    w._action_layer = MagicMock()
+    w._action_layer.get_active.return_value = [action]
+    peak = 0
+    for t in range(0, 801, 33):
+        action.elapsed_ms = t
+        w._apply_action_positions()
+        peak = max(peak, 400 - w._pet_y)
+    assert peak <= 45, f"jump peak offset {peak}px exceeds ~40px design"
+    assert abs(w._pet_y - 400) <= 5  # returns near origin
+
+
+@pytest.mark.fast
+def test_thought_log_rotation_survives_multibyte_straddle(tmp_path, monkeypatch):
+    import src.ui.pet_window as pw
+    log_path = tmp_path / "thoughts.log"
+    # 2-byte 'é' straddles byte 25_000 (the old text-mode seek point)
+    content = "a" * 24_999 + "é" + " rest of line\n" + "b" * 30_000 + "\n"
+    log_path.write_text(content, encoding="utf-8")
+    assert log_path.stat().st_size > 50_000
+    monkeypatch.setattr(pw, "THOUGHTS_LOG_PATH", str(log_path))
+    win = PetWindow.__new__(PetWindow)
+    win._log_thought("café 😀 thought", "test", "dialogue 😀")  # must not raise
+    text = log_path.read_text(encoding="utf-8")
+    assert "café 😀 thought" in text
+
+
+@pytest.mark.fast
 def test_forced_sleep_toggle_reaches_fsm_context(safe_pet_window):
     w = safe_pet_window
     w._idle_seconds = 999.0

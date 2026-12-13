@@ -3105,18 +3105,24 @@ class PetWindow(QWidget):
             d = action.duration_ms
             p = min(1.0, t / max(d, 1))
 
+            # Absolute offsets from the position when the action first sat:
+            # per-tick += used to fling the pet ~600px over one action.
+            if getattr(action, "_origin_x", None) is None:
+                action._origin_x = self._pet_x
+                action._origin_y = self._pet_y
+
             if action.name == "jump":
                 dy = -math.sin(p * math.pi) * 40
-                self._pet_y += dy
+                self._pet_y = action._origin_y + dy
 
             elif action.name == "float":
                 dy = -math.sin(t * math.pi / 1000) * 8
-                self._pet_y += dy
+                self._pet_y = action._origin_y + dy
 
             elif action.name == "dash":
                 facing = getattr(self, "_perimeter_facing", "right")
                 dx = math.sin(p * math.pi) * 60 * (1 if facing == "right" else -1)
-                self._pet_x += dx
+                self._pet_x = action._origin_x + dx
 
             elif action.name == "strut":
                 # Walk at 60% PERIMETER speed
@@ -3150,11 +3156,13 @@ class PetWindow(QWidget):
         MAX_LOG_BYTES = 50_000
         try:
             if log_path.exists() and log_path.stat().st_size > MAX_LOG_BYTES:
-                with open(log_path, "r", encoding="utf-8") as f:
-                    f.seek(MAX_LOG_BYTES // 2)
-                    f.readline()
-                    tail = f.read()
-                log_path.write_text(tail, encoding="utf-8")
+                # Binary rotation: a text-mode seek can land mid-multibyte
+                # char and raise UnicodeDecodeError, dropping the reply.
+                tail = log_path.read_bytes()[MAX_LOG_BYTES // 2:]
+                nl = tail.find(b"\n")
+                if nl != -1:
+                    tail = tail[nl + 1:]
+                log_path.write_bytes(tail)
         except OSError:
             pass
         with open(log_path, "a", encoding="utf-8") as f:
