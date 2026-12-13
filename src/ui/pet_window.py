@@ -748,6 +748,11 @@ class PetWindow(QWidget):
         logger.critical("%s: %s", where, exc, exc_info=True)
 
     def _schedule_tick_repaint(self, prev_rect, prev_bubble_rect, prev_state) -> None:
+        # Particles drift outside the pet/bubble rects: partial repaint would
+        # leave trails, so fall back to a full update while any are alive.
+        if getattr(self._animator, "has_live_particles", False):
+            self.update()
+            return
         curr_rect = self._pet_rect()
         bubble_rect = getattr(self, "_bubble_rect", QRect())
         bubble_text = getattr(self, "_bubble_text", "")

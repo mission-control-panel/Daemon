@@ -333,6 +333,10 @@ class EmotionAnimator:
             "mouth_shape": profile.mouth_shape,
         }
 
+    @property
+    def has_live_particles(self) -> bool:
+        return bool(self._particles.particles)
+
     def draw_particles(self, painter: QPainter | None) -> None:
         """Delegate particle rendering to the particle system."""
         if painter is not None:

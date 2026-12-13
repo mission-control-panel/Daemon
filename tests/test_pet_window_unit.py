@@ -842,6 +842,27 @@ def test_forced_sleep_toggle_reaches_fsm_context(safe_pet_window):
     assert w._build_fsm_context().forced_sleep is True
 
 
+@pytest.mark.fast
+def test_tick_repaint_full_update_while_particles_alive(safe_pet_window, monkeypatch):
+    """Particles live outside the pet/bubble rects (and drift): while any are
+    alive the tick repaint must be a full update, not the partial rect."""
+    from src.pet_fsm import PetState
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    calls = []
+    monkeypatch.setattr(w, "update", lambda *a, **k: calls.append((a, k)))
+    w._fsm.current_state = PetState.IDLE
+    w._fsm.update = lambda dt, ctx: PetState.IDLE
+    w._bubble_text = ""
+    w._bubble_rect = QRect()
+    w._bubble_timer_ms = 0
+    w._boredom_timer_ms = 90000
+    w._pet_x, w._pet_y = 200, 400
+    w._animator._particles.particles.append({})
+    w._schedule_tick_repaint(w._pet_rect(), QRect(), PetState.IDLE)
+    assert calls == [((), {})]  # bare full update()
+
+
 @pytest.mark.parametrize("scale", [0.5, 2.0])
 def test_ground_y_aligns_scaled_bottom_to_screen_bottom(safe_pet_window, scale):
     """Ground must be derived from the scaled rect: its bottom == screen bottom
