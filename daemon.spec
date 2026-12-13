@@ -1,6 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
 import os
 
+from PyInstaller.utils.hooks import collect_all
+
+# cryptography (transitive via mcp 2.x) ships a Rust extension (_rust.pyd)
+# linked against OpenSSL DLLs whose filenames vary by version; the stock
+# contrib hook missed them on CI (release run 49127450251: "DLL load failed
+# while importing _rust"). Collect the whole package explicitly.
+_crypto_datas, _crypto_binaries, _crypto_hidden = collect_all('cryptography')
+
 _datas = [('assets', 'assets'), ('src', 'src'), ('data/brain_schema.json', 'data'),
           ('.opencode/opencode.json', '.opencode'),
           ('.opencode/skills', '.opencode/skills'),
@@ -14,9 +22,9 @@ if os.path.exists('bin/ffmpeg.exe'):
 a = Analysis(
     ['daemon.py'],
     pathex=[],
-    binaries=[],
-    datas=_datas,
-    hiddenimports=[],
+    binaries=_crypto_binaries,
+    datas=_datas + _crypto_datas,
+    hiddenimports=_crypto_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
