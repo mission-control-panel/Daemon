@@ -1,14 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
 
+_datas = [('assets', 'assets'), ('src', 'src'), ('data/brain_schema.json', 'data'),
+          ('.opencode/opencode.json', '.opencode'),
+          ('.opencode/skills', '.opencode/skills'),
+          ('plugins', 'plugins')]
+# FFmpeg staged by build.ps1 into bin/ (gitignored, ~shared DLLs included);
+# packaged builds then decode TTS mp3 with zero system prerequisites.
+if os.path.exists('bin/ffmpeg.exe'):
+    _datas.append(('bin', 'bin'))
 
 a = Analysis(
     ['daemon.py'],
     pathex=[],
     binaries=[],
-    datas=[('assets', 'assets'), ('src', 'src'), ('data/brain_schema.json', 'data'),
-           ('.opencode/opencode.json', '.opencode'),
-           ('.opencode/skills', '.opencode/skills'),
-           ('plugins', 'plugins')],
+    datas=_datas,
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

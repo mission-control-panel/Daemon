@@ -1,5 +1,11 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — Roadmap batch started: FFmpeg bundling (branch task-58-ffmpeg-bundle)
+
+- Owner approved FUTURE_TODOS §5 items + confirmed key rotation done ("1,2 done"). Pre-rewrite stashes dropped by agent (`git stash clear`); remaining local gitleaks hits are only harness `refs/agents/*/checkpoints/*` pins — left untouched deliberately.
+- FFmpeg: new `src/system/ffmpeg_locator.py` (`DAEMON_FFMPEG` env → bundled `bin/` → PATH), `tts_worker` decode uses it (was bare `"ffmpeg"`). `build.ps1` stages static essentials `ffmpeg.exe` (~31MB, download; PATH shared-DLL fallback ~220MB) into gitignored `bin/`; `daemon.spec` bundles `bin/` when staged.
+- Verification: locator+TTS+layout tests 33 passed (RED first). Default `dist/` was locked by an unidentified holder (Restart Manager: none reported) — verified via alternate `--distpath`: build exit 0, bundled `ffmpeg -version` runs, packaged smoke PASS exit 0.
+
 ## 2026-12-13 — History rewrite: secrets redacted from all commits (master now c7aacbb)
 
 - Owner-authorized `git filter-repo --replace-text` (3 passes) on a fresh mirror clone: `sk-[A-Za-z0-9_-]{10,}`→`sk-REDACTED`, `AIza...{35}`→`REDACTED`, `DEFAULT_API_KEY`→`DEFAULT_KEY`, `--api-key`→`--key` (last two only to clear a residual false-positive on the deleted soup script's argparse line). 388 commits rescanned with gitleaks 8.30.1: **no leaks found** (no ignore file involved).

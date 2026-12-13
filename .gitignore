@@ -66,3 +66,6 @@ graphify-out/
 /generated_thoughts.json
 /kaggle-output-download.txt
 /kaggle-output/
+
+# Staged by build.ps1 (ffmpeg + DLLs), never committed
+bin/
