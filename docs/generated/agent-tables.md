@@ -14,10 +14,10 @@
 | 3 | `capture_blackmail_evidence` | allow_window_management | — |
 | 4 | `send_system_toast` | allow_audio_disruptions | title, message |
 | 5 | `list_directory` | always allowed | relative_path |
-| 6 | `read_file` | always allowed | file_path, start_line, end_line |
+| 6 | `read_file` | allow_memory_read | file_path, start_line, end_line |
 | 7 | `search_codebase` | always allowed | search_term |
-| 8 | `get_memory` | always allowed | — |
-| 9 | `get_diary` | always allowed | limit |
+| 8 | `get_memory` | allow_memory_read | — |
+| 9 | `get_diary` | allow_memory_read | limit |
 | 10 | `simulate_keystroke` | allow_keyboard_injection | keys |
 | 11 | `move_mouse` | allow_mouse_interference | x, y, click |
 | 12 | `browser_navigation` | allow_browser_redirection | url |
@@ -28,7 +28,7 @@
 | 17 | `set_reminder` | allow_audio_disruptions | message, time_minutes |
 | 18 | `get_reminders` | always allowed | — |
 | 19 | `dismiss_reminder` | always allowed | id |
-| 20 | `query_memory` | always allowed | type, keyword, limit |
+| 20 | `query_memory` | allow_memory_read | type, keyword, limit |
 | 21 | `query_semantic_memory` | feature:memory_sync | query, limit |
 | 22 | `get_screen_context` | allow_window_management | — |
 | 23 | `get_browser_context` | allow_browser_redirection | — |

@@ -98,6 +98,18 @@ def _validate_read_extension(file_path: str) -> bool:
     _, ext = os.path.splitext(file_path)
     return ext.lower() in ALLOWED_READ_EXTENSIONS
 
+# Never serve these by name, even with allow_memory_read: live config may
+# hold secrets on source-layout installs, and the brain file (template
+# data/daemon_brain_{pet_id}.json, {pet_id} substituted at boot) holds
+# memory+history+diary. Prefix covers daemon_brain_kenny.json and the
+# literal-{pet_id} variant; diary uses that same brain path.
+_DENIED_READ_NAMES = frozenset({"daemon_config.json"})
+_DENIED_READ_PREFIXES = ("daemon_brain",)
+
+def _is_denied_read_name(file_path: str) -> bool:
+    base = os.path.basename(str(file_path).replace("\\", "/")).lower()
+    return base in _DENIED_READ_NAMES or base.startswith(_DENIED_READ_PREFIXES)
+
 # FSM actions (state machine for pet animations)
 FSM_ACTIONS = frozenset({
     "idle", "wander", "hyper", "celebrate", "devastated", "fall", "chase"
@@ -129,6 +141,10 @@ CONSENT_TOOL_MAP = {
     "vision_click_coordinate": "allow_mouse_interference",
     "set_reminder": "allow_audio_disruptions",
     "set_log_level": "allow_log_level_change",
+    "get_memory": "allow_memory_read",
+    "query_memory": "allow_memory_read",
+    "get_diary": "allow_memory_read",
+    "read_file": "allow_memory_read",
 }
 FEATURE_TOOL_MAP = {
     "change_visual_state": "pet_interaction",
@@ -590,12 +606,18 @@ def _handle_list_directory(server_thread, relative_path: str) -> dict:
     return _list_directory(relative_path)
 def _handle_read_file(server_thread, file_path: str, start_line: int, end_line: int) -> dict:
     """Handle read_file tool call."""
+    allowed, err = _is_tool_allowed(server_thread, "read_file")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
     return _read_file(file_path, start_line, end_line)
 def _handle_search_codebase(server_thread, search_term: str) -> dict:
     """Handle search_codebase tool call."""
     return _search_codebase(server_thread, search_term)
 def _handle_get_memory(server_thread) -> dict:
     """Handle get_memory tool call."""
+    allowed, err = _is_tool_allowed(server_thread, "get_memory")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
     if server_thread._memory is None:
         text = "Memory not available (no memory store configured)"
     else:
@@ -609,6 +631,9 @@ def _handle_get_memory(server_thread) -> dict:
     return {"content": [{"type": "text", "text": text}]}
 def _handle_get_diary(server_thread, limit: int) -> dict:
     """Handle get_diary tool call."""
+    allowed, err = _is_tool_allowed(server_thread, "get_diary")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
     if server_thread._diary_store is None:
         text = "Diary not available (no diary store configured)"
     else:
@@ -756,6 +781,9 @@ def _handle_dismiss_reminder(server_thread, id: str) -> dict:
         return {"content": [{"type": "text", "text": f"Error: Reminder ID not found"}]}
 def _handle_query_memory(server_thread, type: str, keyword: str, limit: int) -> dict:
     """Handle query_memory tool call."""
+    allowed, err = _is_tool_allowed(server_thread, "query_memory")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
     store_type = type
     keyword = keyword.lower() if keyword else ""
     limit = min(int(limit), 50)
@@ -1105,6 +1133,8 @@ def _list_directory(relative_path: str) -> dict:
         return {"content": [{"type": "text", "text": json.dumps({"error": f"Not a directory: {relative_path}"})}]}
     entries = []
     for entry in sorted(os.listdir(abs_path)):
+        if _is_denied_read_name(entry):
+            continue
         full = os.path.join(abs_path, entry)
         if os.path.isdir(full):
             entries.append({"name": entry, "type": "directory"})
@@ -1117,6 +1147,8 @@ def _list_directory(relative_path: str) -> dict:
     return {"content": [{"type": "text", "text": json.dumps(entries, indent=2)}]}
 def _read_file(file_path: str, start_line: int, end_line: int) -> dict:
     """Read a source file from the Daemon project. Limited to allowed extensions (.py, .md, .json, .ps1, .txt, .log, .yaml) and max 500 lines."""
+    if _is_denied_read_name(file_path):
+        return {"content": [{"type": "text", "text": json.dumps({"error": f"Access denied: {file_path}"})}]}
     if not _validate_read_extension(file_path):
         return {"content": [{"type": "text", "text": json.dumps({"error": f"File type not allowed: {file_path}"})}]}
     try:

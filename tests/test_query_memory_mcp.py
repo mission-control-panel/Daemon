@@ -14,7 +14,8 @@ def _make_thread(memory=None, diary=None, history=None):
     thread._memory = memory or MagicMock()
     thread._diary_store = diary or MagicMock()
     thread._history = history or MagicMock()
-    thread._config = {"consent": {}}
+    thread._config = {"allow_memory_read": True}
+    thread._features = {}
     return thread
 
 
