@@ -839,11 +839,12 @@ def _handle_get_screen_context(server_thread) -> dict:
     if not allowed:
         return {"content": [{"type": "text", "text": err}]}
 
-    # Import here to avoid circular imports
-    from src.system.screen_reader import ScreenReader
+    # Import here to avoid circular imports. Full-text path: the
+    # delta hash belongs to the behavior tick; an MCP read must
+    # never receive "[Screen unchanged]" as its context.
+    from src.system.screen_reader import get_foreground_text_full
 
-    reader = ScreenReader()
-    text = reader.get_foreground_text()
+    text = get_foreground_text_full()
     # Extract basic context from UI Automation
     result = f"Screen context: {text[:1000]}"
     return {"content": [{"type": "text", "text": result}]}
