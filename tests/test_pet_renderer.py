@@ -370,6 +370,57 @@ def test_render_scale_applies_ctx_scale(qapp):
     mock_painter.scale.assert_called_with(1.5, 1.5)
 
 
+def test_sleep_zzz_anchored_to_scaled_pet(qapp):
+    """Zzz is drawn after restore(): it must anchor to the scaled rect,
+    not unscaled PET_WIDTH/PET_HEIGHT (pet paints scaled about center)."""
+    from unittest.mock import MagicMock
+    from src.ui.pet_renderer import PetRenderer, RenderContext
+    from src.pet_fsm import PetState
+    from src.constants import PET_WIDTH, PET_HEIGHT
+
+    mock_painter = MagicMock()
+    ctx = RenderContext(
+        state=PetState.SLEEP, pet_x=100, pet_y=100,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0,
+        wander_direction=1, bubble_text="", scale=2.0,
+        drag_velocity_x=0,
+    )
+    PetRenderer()._draw_state_overlay(mock_painter, ctx)
+    drawn_left = 100 + (PET_WIDTH - PET_WIDTH * 2.0) / 2
+    drawn_top = 100 + (PET_HEIGHT - PET_HEIGHT * 2.0) / 2
+    assert mock_painter.drawText.call_args[0] == (
+        drawn_left + PET_WIDTH * 2.0, drawn_top - 10, "Zzz")
+
+
+def test_border_aura_overlays_use_scaled_rect(qapp):
+    """Border/aura overlays must match the scaled drawn pet rect."""
+    from unittest.mock import MagicMock
+    from src.ui.pet_renderer import PetRenderer, RenderContext
+    from src.pet_fsm import PetState
+    from src.constants import PET_WIDTH, PET_HEIGHT
+    from PyQt6.QtCore import QPointF
+
+    mock_painter = MagicMock()
+    ctx = RenderContext(
+        state=PetState.IDLE, pet_x=100, pet_y=100,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0,
+        wander_direction=1, bubble_text="", scale=2.0,
+        drag_velocity_x=0,
+    )
+    renderer = PetRenderer()
+    drawn_left = 100 + (PET_WIDTH - PET_WIDTH * 2.0) / 2
+    drawn_top = 100 + (PET_HEIGHT - PET_HEIGHT * 2.0) / 2
+    from PyQt6.QtGui import QColor
+    renderer._draw_overlay(mock_painter, ctx, ("border", QColor("#FF0000"), 2))
+    assert mock_painter.drawRoundedRect.call_args[0][:4] == (
+        drawn_left, drawn_top, PET_WIDTH * 2.0, PET_HEIGHT * 2.0)
+    mock_painter.reset_mock()
+    renderer._draw_overlay(mock_painter, ctx, ("aura", QColor("#FF0000")))
+    center, rx, ry = mock_painter.drawEllipse.call_args[0]
+    assert (center.x(), center.y()) == (100 + PET_WIDTH / 2, 100 + PET_HEIGHT / 2)
+    assert (rx, ry) == (PET_WIDTH * 2.0, PET_HEIGHT * 2.0)
+
+
 def test_perimeter_speedlines_with_float_pet_coords():
     """drawLine must not crash when pet coords are floats."""
     from PyQt6.QtGui import QImage, QPainter

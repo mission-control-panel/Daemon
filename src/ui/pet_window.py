@@ -1869,6 +1869,17 @@ class PetWindow(QWidget):
             self._pet_x = new_pos.x()
             self._pet_y = new_pos.y()
             screen_geom = self.screen().availableGeometry()
+            # Clamp the scaled (painted) rect on-screen, not just _pet_x/_pet_y.
+            rect = self._pet_rect()
+            if rect.left() < screen_geom.left():
+                self._pet_x += screen_geom.left() - rect.left()
+            elif rect.right() > screen_geom.right():
+                self._pet_x -= rect.right() - screen_geom.right()
+            rect = self._pet_rect()
+            if rect.top() < screen_geom.top():
+                self._pet_y += screen_geom.top() - rect.top()
+            elif rect.bottom() > screen_geom.bottom():
+                self._pet_y -= rect.bottom() - screen_geom.bottom()
             self._pet_x = max(0, min(self._pet_x, screen_geom.width() - PET_WIDTH))
             self._pet_y = max(0, min(self._pet_y, screen_geom.height() - PET_HEIGHT))
             self.update()

@@ -406,7 +406,12 @@ class PetRenderer:
             font = painter.font()
             font.setPointSize(8)
             painter.setFont(font)
-            painter.drawText(px + PET_WIDTH, py - 10, "Zzz")
+            # Pet paints scaled about its center; anchor Zzz to that rect.
+            sw = PET_WIDTH * ctx.scale
+            painter.drawText(
+                int(ctx.pet_x + (PET_WIDTH - sw) / 2 + sw),
+                int(ctx.pet_y + (PET_HEIGHT - PET_HEIGHT * ctx.scale) / 2) - 10,
+                "Zzz")
 
         if state == PetState.THINKING:
             dots = ["•", " •", "  •"]
@@ -479,22 +484,26 @@ class PetRenderer:
             ("flash", alpha)           → white screen rect with alpha
         """
         kind = overlay[0]
-        px, py = ctx.pet_x, ctx.pet_y
+        # Scaled-about-center rect, matching how the pet itself is painted.
+        sw, sh = PET_WIDTH * ctx.scale, PET_HEIGHT * ctx.scale
+        px = ctx.pet_x + (PET_WIDTH - sw) / 2
+        py = ctx.pet_y + (PET_HEIGHT - sh) / 2
 
         if kind == "border":
             color, width = overlay[1], overlay[2]
             painter.setPen(QPen(QColor(color), width))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(px, py, PET_WIDTH, PET_HEIGHT,
-                                    PET_CORNER_RADIUS, PET_CORNER_RADIUS)
+            painter.drawRoundedRect(px, py, sw, sh,
+                                    PET_CORNER_RADIUS * ctx.scale,
+                                    PET_CORNER_RADIUS * ctx.scale)
 
         elif kind == "aura":
             color = overlay[1]
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(color))
-            cx = px + PET_WIDTH // 2
-            cy = py + PET_HEIGHT // 2
-            painter.drawEllipse(QPointF(cx, cy), PET_WIDTH, PET_HEIGHT)
+            cx = ctx.pet_x + PET_WIDTH // 2
+            cy = ctx.pet_y + PET_HEIGHT // 2
+            painter.drawEllipse(QPointF(cx, cy), sw, sh)
 
         elif kind == "flash":
             alpha = overlay[1]
@@ -502,8 +511,9 @@ class PetRenderer:
             c.setAlpha(alpha)
             painter.setBrush(QBrush(c))
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawRoundedRect(px, py, PET_WIDTH, PET_HEIGHT,
-                                    PET_CORNER_RADIUS, PET_CORNER_RADIUS)
+            painter.drawRoundedRect(px, py, sw, sh,
+                                    PET_CORNER_RADIUS * ctx.scale,
+                                    PET_CORNER_RADIUS * ctx.scale)
 
     # ── Speech Bubble ─────────────────────────────────────────────────────
 

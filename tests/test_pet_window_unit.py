@@ -665,6 +665,41 @@ def test_thought_log_rotation_survives_multibyte_straddle(tmp_path, monkeypatch)
 
 
 @pytest.mark.fast
+def test_drag_clamp_keeps_scaled_pet_on_screen(safe_pet_window):
+    """Drag clamps must keep the *drawn* (scaled, centered) pet on screen,
+    not just _pet_x/_pet_y within unscaled dims."""
+    from PyQt6.QtCore import QRect, QPoint, QPointF, QEvent, Qt
+    from PyQt6.QtGui import QMouseEvent
+    from src.pet_fsm import PetState
+
+    w = safe_pet_window
+    w._pet_scale = 2.0
+    mock_screen = MagicMock()
+    mock_screen.availableGeometry.return_value = QRect(0, 0, 1920, 1080)
+    with patch.object(w, 'screen', return_value=mock_screen):
+        w._pet_x, w._pet_y = 100, 100
+        w._fsm.current_state = PetState.DRAGGED
+        w._drag_offset = QPoint(0, 0)
+        w._drag_velocity_x = w._drag_velocity_y = 0.0
+        w._last_drag_pos = QPoint(100, 100)
+        import time as _time
+        w._drag_start_time = _time.time()
+
+        def _move(x, y):
+            w.mouseMoveEvent(QMouseEvent(
+                QEvent.Type.MouseMove, QPointF(x, y),
+                Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier))
+
+        _move(-500, -500)
+        assert w._pet_rect().left() >= 0
+        assert w._pet_rect().top() >= 0
+        _move(5000, 5000)
+        assert w._pet_rect().right() < 1920
+        assert w._pet_rect().bottom() < 1080
+
+
+@pytest.mark.fast
 def test_pet_width_ignores_device_pixel_ratio(safe_pet_window):
     from src.constants import PET_WIDTH, PET_HEIGHT
     w = safe_pet_window
