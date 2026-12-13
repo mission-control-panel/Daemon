@@ -74,6 +74,12 @@ from src.autonomy import AutonomousResponseManager, BehaviorController
 logger = logging.getLogger(__name__)
 
 
+def _app_icon() -> QIcon:
+    """Daemon logo (assets/daemon.ico; bundled as datas, same layout frozen)."""
+    path = Path(__file__).resolve().parent.parent.parent / "assets" / "daemon.ico"
+    return QIcon(str(path)) if path.exists() else QIcon()
+
+
 class PetWindow(QWidget):
     def __init__(
         self,
@@ -469,6 +475,7 @@ class PetWindow(QWidget):
         )
 
     def _setup_window(self) -> None:
+        self.setWindowIcon(_app_icon())
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint |
             Qt.WindowType.WindowStaysOnTopHint |
@@ -1158,19 +1165,20 @@ class PetWindow(QWidget):
         self.hide()
 
     def _build_tray(self) -> QSystemTrayIcon:
-        pixmap = QPixmap(16, 16)
-        pixmap.fill(QColor(0, 0, 0, 0))
-        p = QPainter(pixmap)
-        p.setBrush(QColor("#5B8DEF"))
-        p.setPen(QColor("#2C3E6B"))
-        p.drawRoundedRect(2, 2, 12, 12, 3, 3)
-        p.setBrush(QColor("#FFFFFF"))
-        p.setPen(QColor(0, 0, 0, 0))
-        p.drawEllipse(4, 5, 3, 3)
-        p.drawEllipse(9, 5, 3, 3)
-        p.end()
-
-        icon = QIcon(pixmap)
+        icon = _app_icon()
+        if icon.isNull():
+            pixmap = QPixmap(16, 16)
+            pixmap.fill(QColor(0, 0, 0, 0))
+            p = QPainter(pixmap)
+            p.setBrush(QColor("#5B8DEF"))
+            p.setPen(QColor("#2C3E6B"))
+            p.drawRoundedRect(2, 2, 12, 12, 3, 3)
+            p.setBrush(QColor("#FFFFFF"))
+            p.setPen(QColor(0, 0, 0, 0))
+            p.drawEllipse(4, 5, 3, 3)
+            p.drawEllipse(9, 5, 3, 3)
+            p.end()
+            icon = QIcon(pixmap)
         tray = QSystemTrayIcon(icon, self)
         tray.setToolTip("Daemon")
 

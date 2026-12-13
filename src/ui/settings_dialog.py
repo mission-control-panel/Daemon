@@ -11,8 +11,13 @@ from PyQt6.QtWidgets import (
 ACCENT_COLOR = "#5B8DEF"
 DANGER_COLOR = "#ff4444"
 _HEADING_QSS = f"font-weight: bold; color: {ACCENT_COLOR};"
+from pathlib import Path
+
 from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot, QTimer
+from PyQt6.QtGui import QIcon
 import requests
+
+from .icons import make_icon
 from src.constants import (
     SETTINGS_SCALE_MIN, SETTINGS_SCALE_MAX,
     SETTINGS_OPACITY_MIN, SETTINGS_OPACITY_MAX,
@@ -55,6 +60,9 @@ class SettingsDialog(QDialog):
                  parent=None):
         super().__init__(parent)
         self.setWindowTitle("Daemon Settings")
+        _icon_path = Path(__file__).resolve().parent.parent.parent / "assets" / "daemon.ico"
+        if _icon_path.exists():
+            self.setWindowIcon(QIcon(str(_icon_path)))
         self.setMinimumSize(500, 620)
         self.resize(500, 620)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
@@ -84,6 +92,7 @@ class SettingsDialog(QDialog):
         
         tab_mode_layout.addStretch()
         self._tabs.addTab(tab_mode, "Mode")
+        self._tabs.setTabIcon(0, make_icon("person"))
 
         # --- Tab 1: Appearance ---
         tab1 = QWidget()
@@ -118,6 +127,7 @@ class SettingsDialog(QDialog):
 
         tab1_layout.addStretch()
         self._tabs.addTab(tab1, "Appearance")
+        self._tabs.setTabIcon(1, make_icon("eye"))
 
         # --- Tab 2: Voice ---
         tab2 = QWidget()
@@ -167,6 +177,7 @@ class SettingsDialog(QDialog):
 
         tab2_layout.addStretch()
         self._tabs.addTab(tab2, "Voice")
+        self._tabs.setTabIcon(2, make_icon("volume"))
 
         # --- Tab 3: Capabilities and boundaries ---
         tab3 = QWidget()
@@ -251,6 +262,7 @@ class SettingsDialog(QDialog):
 
         tab3_layout.addStretch()
         self._tabs.addTab(tab3, "Capabilities")
+        self._tabs.setTabIcon(3, make_icon("shield"))
 
         # --- Tab 5: Connections ---
         tab4 = QWidget()
@@ -342,6 +354,7 @@ class SettingsDialog(QDialog):
 
         tab4_layout.addStretch()
         self._tabs.addTab(tab4, "Connections")
+        self._tabs.setTabIcon(4, make_icon("link"))
 
         # --- Buttons ---
         buttons = QDialogButtonBox(

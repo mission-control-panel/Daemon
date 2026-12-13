@@ -25,6 +25,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name='Daemon',
+    icon='assets/daemon.ico',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
