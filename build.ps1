@@ -5,8 +5,11 @@ Write-Host "Building Daemon executable..."
 
 # Stage FFmpeg into bin/ (gitignored) so the packaged exe needs no system
 # ffmpeg for TTS mp3 decode. Prefers the static essentials build (single
-# ~31MB exe); falls back to copying ffmpeg + sibling DLLs from PATH
+# exe); falls back to copying ffmpeg + sibling DLLs from PATH
 # (shared builds are ~220MB -- only used when download is unavailable).
+# The download is pinned to a versioned Gyan zip + SHA256 (verified against
+# the upstream .sha256 for ffmpeg-9.1-essentials_build.zip); a mismatch or a
+# failed staging throws instead of silently shipping a build without ffmpeg.
 $binDir = Join-Path $PSScriptRoot 'bin'
 # Restage when bin/ holds a shared-DLL copy (avcodec*.dll present, ~220MB):
 # a lone static ffmpeg.exe is the only acceptable staged state.
@@ -15,16 +18,29 @@ $needsStage = (-not (Test-Path (Join-Path $binDir 'ffmpeg.exe'))) -or
 if ($needsStage) {
     if (Test-Path $binDir) { Remove-Item $binDir -Recurse -Force }
     New-Item -ItemType Directory -Force $binDir | Out-Null
+    $ffmpegVersion = '9.1'
+    $ffmpegUrl = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-$ffmpegVersion-essentials_build.zip"
+    $ffmpegSha256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
     $staged = $false
+    $downloaded = $false
     try {
-        $zip = Join-Path $env:TEMP 'ffmpeg-essentials.zip'
-        Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile $zip -UseBasicParsing
-        $extract = Join-Path $env:TEMP 'ffmpeg-essentials-extract'
+        $zip = Join-Path $env:TEMP "ffmpeg-$ffmpegVersion-essentials_build.zip"
+        Invoke-WebRequest -Uri $ffmpegUrl -OutFile $zip -UseBasicParsing
+        $downloaded = $true
+    } catch {
+        Write-Host "ffmpeg download failed ($($_.Exception.Message)); trying PATH copy."
+    }
+    # Verify outside the try: a SHA256 mismatch must throw, never fall
+    # through to PATH staging (only download failures may fall back).
+    if ($downloaded) {
+        $actualSha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+        if ($actualSha -ne $ffmpegSha256) {
+            throw "ffmpeg-$ffmpegVersion zip SHA256 mismatch: got $actualSha, expected $ffmpegSha256"
+        }
+        $extract = Join-Path $env:TEMP "ffmpeg-$ffmpegVersion-essentials-extract"
         Expand-Archive -Force $zip $extract
         $ff = Get-ChildItem $extract -Recurse -Filter ffmpeg.exe | Select-Object -First 1
         if ($ff) { Copy-Item $ff.FullName $binDir -Force; $staged = $true }
-    } catch {
-        Write-Host "ffmpeg download failed ($($_.Exception.Message)); trying PATH copy."
     }
     if (-not $staged) {
         $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
@@ -33,7 +49,7 @@ if ($needsStage) {
             Get-ChildItem (Split-Path $ffmpeg.Source) -Filter *.dll | Copy-Item -Destination $binDir -Force
             Write-Host "Staged ffmpeg (+DLLs) from PATH into bin/"
         } else {
-            Write-Host "WARNING: ffmpeg not staged; packaged build will rely on system ffmpeg."
+            throw "ffmpeg staging failed: download/PATH both unavailable; refusing to build a packaged exe without bundled ffmpeg."
         }
     } else {
         Write-Host "Staged static ffmpeg into bin/"

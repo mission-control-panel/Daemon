@@ -39,7 +39,8 @@
     "allow_mouse_interference": false,
     "allow_window_management": false,
     "allow_keyboard_injection": false,
-    "allow_log_level_change": false
+    "allow_log_level_change": false,
+    "allow_memory_read": false
   },
   "features": {
     "pet_interaction": true,

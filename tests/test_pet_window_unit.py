@@ -119,8 +119,9 @@ def test_drag_clamps_to_screen_bounds(safe_pet_window):
             Qt.KeyboardModifier.NoModifier,
         )
         safe_pet_window.mouseMoveEvent(event)
-        assert safe_pet_window._pet_x >= 0, f"pet_x={safe_pet_window._pet_x} should be >= 0"
-        assert safe_pet_window._pet_y >= 0, f"pet_y={safe_pet_window._pet_y} should be >= 0"
+        _scr = safe_pet_window._local_screen_rect()
+        assert safe_pet_window._pet_rect().left() >= _scr.left()
+        assert safe_pet_window._pet_rect().top() >= _scr.top()
 
         safe_pet_window._pet_x = 100
         safe_pet_window._pet_y = 100
@@ -132,10 +133,8 @@ def test_drag_clamps_to_screen_bounds(safe_pet_window):
             Qt.KeyboardModifier.NoModifier,
         )
         safe_pet_window.mouseMoveEvent(event2)
-        max_x = 1920 - PET_WIDTH
-        max_y = 1080 - PET_HEIGHT
-        assert safe_pet_window._pet_x <= max_x, f"pet_x={safe_pet_window._pet_x} should be <= {max_x}"
-        assert safe_pet_window._pet_y <= max_y, f"pet_y={safe_pet_window._pet_y} should be <= {max_y}"
+        assert safe_pet_window._pet_rect().right() <= _scr.right()
+        assert safe_pet_window._pet_rect().bottom() <= _scr.bottom()
 
 
 @pytest.mark.fast
@@ -629,3 +628,340 @@ def test_remember_empty_value_rejected_with_feedback(safe_pet_window, tmp_path):
     _submit(win, "!remember k:")
     assert mem.get_all() == {}
     assert any("usage is !remember" in str(c) for c in win._show_bubble.call_args_list)
+
+
+@pytest.mark.fast
+def test_jump_action_offsets_are_absolute_not_accumulating(safe_pet_window):
+    from src.action_layer import ActiveAction
+
+    w = safe_pet_window
+    w._pet_x, w._pet_y = 200, 400
+    action = ActiveAction(name="jump", duration_ms=800)
+    w._action_layer = MagicMock()
+    w._action_layer.get_active.return_value = [action]
+    peak = 0
+    for t in range(0, 801, 33):
+        action.elapsed_ms = t
+        w._apply_action_positions()
+        peak = max(peak, 400 - w._pet_y)
+    assert peak <= 45, f"jump peak offset {peak}px exceeds ~40px design"
+    assert abs(w._pet_y - 400) <= 5  # returns near origin
+
+
+@pytest.mark.fast
+def test_thought_log_rotation_survives_multibyte_straddle(tmp_path, monkeypatch):
+    import src.ui.pet_window as pw
+    log_path = tmp_path / "thoughts.log"
+    # 2-byte 'é' straddles byte 25_000 (the old text-mode seek point)
+    content = "a" * 24_999 + "é" + " rest of line\n" + "b" * 30_000 + "\n"
+    log_path.write_text(content, encoding="utf-8")
+    assert log_path.stat().st_size > 50_000
+    monkeypatch.setattr(pw, "THOUGHTS_LOG_PATH", str(log_path))
+    win = PetWindow.__new__(PetWindow)
+    win._log_thought("café 😀 thought", "test", "dialogue 😀")  # must not raise
+    text = log_path.read_text(encoding="utf-8")
+    assert "café 😀 thought" in text
+
+
+@pytest.mark.fast
+def test_drag_clamp_keeps_scaled_pet_on_screen(safe_pet_window):
+    """Drag clamps must keep the *drawn* (scaled, centered) pet on screen,
+    not just _pet_x/_pet_y within unscaled dims."""
+    from PyQt6.QtCore import QRect, QPoint, QPointF, QEvent, Qt
+    from PyQt6.QtGui import QMouseEvent
+    from src.pet_fsm import PetState
+
+    w = safe_pet_window
+    w._pet_scale = 2.0
+    mock_screen = MagicMock()
+    mock_screen.availableGeometry.return_value = QRect(0, 0, 1920, 1080)
+    with patch.object(w, 'screen', return_value=mock_screen):
+        w._pet_x, w._pet_y = 100, 100
+        w._fsm.current_state = PetState.DRAGGED
+        w._drag_offset = QPoint(0, 0)
+        w._drag_velocity_x = w._drag_velocity_y = 0.0
+        w._last_drag_pos = QPoint(100, 100)
+        import time as _time
+        w._drag_start_time = _time.time()
+
+        def _move(x, y):
+            w.mouseMoveEvent(QMouseEvent(
+                QEvent.Type.MouseMove, QPointF(x, y),
+                Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier))
+
+        _move(-500, -500)
+        assert w._pet_rect().left() >= 0
+        assert w._pet_rect().top() >= 0
+        _move(5000, 5000)
+        assert w._pet_rect().right() < 1920
+        assert w._pet_rect().bottom() < 1080
+
+
+@pytest.mark.fast
+def test_pet_width_ignores_device_pixel_ratio(safe_pet_window):
+    from src.constants import PET_WIDTH, PET_HEIGHT
+    w = safe_pet_window
+    w._scale = 1.5  # DPR
+    w._pet_scale = 2.0
+    assert w._pet_width == int(PET_WIDTH * 2.0)
+    assert w._pet_height == int(PET_HEIGHT * 2.0)
+    # Hit rect centered on the pet like the painter's scale-about-center
+    w._pet_x, w._pet_y = 200, 300
+    rect = w._pet_rect()
+    assert rect.left() == w._pet_x + (PET_WIDTH - rect.width()) // 2
+    assert rect.top() == w._pet_y + (PET_HEIGHT - rect.height()) // 2
+    assert abs(rect.center().x() - (w._pet_x + PET_WIDTH // 2)) <= 1
+    assert abs(rect.center().y() - (w._pet_y + PET_HEIGHT // 2)) <= 1
+
+
+@pytest.mark.fast
+def test_health_timer_repeats_every_10s(safe_pet_window):
+    t = safe_pet_window._health_timer
+    assert t.isSingleShot() is False
+    assert t.interval() == 10_000
+
+
+@pytest.mark.fast
+def test_mcp_health_probe_timeout_is_half_second(safe_pet_window, monkeypatch):
+    import socket
+    seen = {}
+
+    class _Conn:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_connect(addr, timeout=None):
+        seen["timeout"] = timeout
+        return _Conn()
+
+    monkeypatch.setattr(socket, "create_connection", fake_connect)
+    safe_pet_window._check_mcp_health()
+    assert seen["timeout"] == 0.5
+
+
+@pytest.mark.fast
+def test_ghost_summary_error_triggers_completion(safe_pet_window):
+    from PyQt6.QtCore import QObject, pyqtSignal
+
+    class _FakeWorker(QObject):
+        response_ready = pyqtSignal(list)
+        error_occurred = pyqtSignal(str)
+        def start(self): pass
+
+    worker = _FakeWorker()
+    safe_pet_window._history = MagicMock()
+    safe_pet_window._history.get_recent.return_value = [
+        {"user_input": "hi", "daemon_response": "hello"}] * 12
+    safe_pet_window._make_llm_worker = MagicMock(return_value=worker)
+    done = []
+    safe_pet_window._trigger_ghost_summarization(
+        on_complete=lambda: done.append(True))
+    worker.error_occurred.emit("boom")
+    assert done == [True]
+
+
+@pytest.mark.fast
+def test_tick_sleep_no_bubble_skips_repaint(safe_pet_window, monkeypatch):
+    """SLEEP + no bubble + stationary pet: tick must not schedule any update."""
+    from src.pet_fsm import PetState
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    calls = []
+    monkeypatch.setattr(w, "update", lambda *a, **k: calls.append(a))
+    w._fsm.current_state = PetState.SLEEP
+    w._fsm.update = lambda dt, ctx: PetState.SLEEP
+    w._bubble_text = ""
+    w._bubble_rect = QRect()
+    w._bubble_timer_ms = 0
+    w._boredom_timer_ms = 90000
+    w._pet_x, w._pet_y = 200, 400
+    monkeypatch.setattr(w, "_update_ground_y", lambda *a, **k: None)
+    w._tick()
+    assert calls == []
+
+
+@pytest.mark.fast
+def test_tick_awake_schedules_partial_update_with_rect(safe_pet_window, monkeypatch):
+    """Awake tick must repaint only a rect (prev/curr pet), never bare full update()."""
+    from src.pet_fsm import PetState
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    calls = []
+    monkeypatch.setattr(w, "update", lambda *a, **k: calls.append((a, k)))
+    w._fsm.current_state = PetState.IDLE
+    w._fsm.update = lambda dt, ctx: PetState.IDLE
+    w._bubble_text = ""
+    w._bubble_rect = QRect()
+    w._bubble_timer_ms = 0
+    w._boredom_timer_ms = 90000
+    w._pet_x, w._pet_y = 200, 400
+    monkeypatch.setattr(w, "_update_ground_y", lambda *a, **k: None)
+    w._tick()
+    assert len(calls) == 1
+    args, _kwargs = calls[0]
+    assert len(args) == 1 and isinstance(args[0], QRect)
+    assert args[0].contains(w._pet_rect().center())
+    # Margin must also cover the aura (radii = scaled pet size) at scale 2.
+    w._pet_scale = 2.0
+    # reset to a fresh stationary tick at the new scale
+    calls.clear()
+    w._tick()
+    assert len(calls) == 1
+    assert calls[0][0][0].height() >= w._pet_height * 3
+
+
+@pytest.mark.fast
+def test_tick_exception_log_once_per_second_per_signature(monkeypatch):
+    """Identical tick exception logs at most once/sec; new signature always logs."""
+    import src.ui.pet_window as pw
+    win = PetWindow.__new__(PetWindow)
+    win._tick_log_state = {}
+    logged = []
+    monkeypatch.setattr(pw.logger, "critical", lambda *a, **k: logged.append((a, k)))
+    fake_now = [1000.0]
+    monkeypatch.setattr("time.monotonic", lambda: fake_now[0])
+    err = ValueError("boom")
+    win._log_tick_exception("CRASH in _tick", err)
+    win._log_tick_exception("CRASH in _tick", err)  # same second: suppressed
+    assert len(logged) == 1
+    win._log_tick_exception("CRASH in _tick", ValueError("other"))  # new sig: logs
+    assert len(logged) == 2
+    fake_now[0] += 1.1
+    win._log_tick_exception("CRASH in _tick", err)  # after 1s: logs again
+    assert len(logged) == 3
+
+
+@pytest.mark.fast
+def test_forced_sleep_toggle_reaches_fsm_context(safe_pet_window):
+    w = safe_pet_window
+    w._idle_seconds = 999.0
+    w._on_sleep_toggle(False)
+    assert w._idle_seconds == 0
+    w._forced_sleep = True
+    assert w._build_fsm_context().forced_sleep is True
+
+
+@pytest.mark.fast
+def test_tick_repaint_full_update_while_particles_alive(safe_pet_window, monkeypatch):
+    """Particles live outside the pet/bubble rects (and drift): while any are
+    alive the tick repaint must be a full update, not the partial rect."""
+    from src.pet_fsm import PetState
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    calls = []
+    monkeypatch.setattr(w, "update", lambda *a, **k: calls.append((a, k)))
+    w._fsm.current_state = PetState.IDLE
+    w._fsm.update = lambda dt, ctx: PetState.IDLE
+    w._bubble_text = ""
+    w._bubble_rect = QRect()
+    w._bubble_timer_ms = 0
+    w._boredom_timer_ms = 90000
+    w._pet_x, w._pet_y = 200, 400
+    w._animator._particles.particles.append({})
+    w._schedule_tick_repaint(w._pet_rect(), QRect(), PetState.IDLE)
+    assert calls == [((), {})]  # bare full update()
+
+
+@pytest.mark.parametrize("scale", [0.5, 2.0])
+def test_ground_y_aligns_scaled_bottom_to_screen_bottom(safe_pet_window, scale):
+    """Ground must be derived from the scaled rect: its bottom == screen bottom
+    (GROUND_PADDING_PX=0), not _pet_y == bottom - unscaled PET_HEIGHT."""
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    w._pet_x = 100
+    w._pet_y = w._compute_ground_y()
+    assert w._pet_rect().bottom() == w._screen_rect.bottom()
+
+
+@pytest.mark.parametrize("scale", [0.5, 2.0])
+def test_window_perch_ground_aligns_scaled_bottom_to_window_top(safe_pet_window, scale):
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    w._pet_x, w._pet_y = 200, 0
+    w._update_ground_y(rect=(0, 400, 900, 700))
+    w._pet_y = w._ground_y
+    assert w._pet_rect().bottom() == 399  # window top (exclusive) - 1
+
+
+@pytest.mark.parametrize("scale", [0.5, 1.0, 2.0])
+def test_perimeter_right_edge_aligns_scaled_rect(safe_pet_window, scale):
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    w._perimeter_edge, w._perimeter_facing = "bottom", "right"
+    w._pet_x, w._pet_y = 5000, 100
+    with patch("src.ui.pet_window.random.random", return_value=0.99):
+        w._tick_perimeter()
+    assert w._pet_rect().right() == w._screen_rect.right()
+    assert w._perimeter_edge == "right"
+
+
+@pytest.mark.parametrize("scale", [0.5, 1.0, 2.0])
+def test_perimeter_bottom_edge_aligns_scaled_rect(safe_pet_window, scale):
+    """Bottom clamp must use scaled HEIGHT (old code used PET_WIDTH)."""
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    w._perimeter_edge, w._perimeter_facing = "right", "down"
+    w._pet_x, w._pet_y = 100, 5000
+    with patch("src.ui.pet_window.random.random", return_value=0.99):
+        w._tick_perimeter()
+    assert w._pet_rect().bottom() == w._screen_rect.bottom()
+    assert w._perimeter_edge == "bottom"
+
+
+@pytest.mark.parametrize("scale", [0.5, 2.0])
+def test_fall_onto_window_lands_scaled_bottom_on_window_top(safe_pet_window, scale):
+    from PyQt6.QtCore import QRect
+    from src.pet_fsm import PetState
+    from src.constants import PET_HEIGHT
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    dy = int((PET_HEIGHT - w._pet_height) / 2)
+    w._fsm.current_state = PetState.FALLING
+    w._fall_velocity = 5.0
+    w._pet_x, w._pet_y = 200, 400 - dy - w._pet_height
+    w._apply_physics(PetState.FALLING, 33, w_rect=(0, 400, 900, 700))
+    assert w._pet_rect().bottom() == 399
+    assert w._pet_y == w._ground_y
+
+
+@pytest.mark.parametrize("scale", [0.5, 2.0])
+def test_wander_target_max_keeps_scaled_rect_on_screen(safe_pet_window, scale, monkeypatch):
+    from PyQt6.QtCore import QRect
+    from src.pet_fsm import PetState
+    from src.constants import PET_WIDTH
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    w._fsm.current_state = PetState.IDLE
+    w._wander_timer_remaining = 0
+    w._pinned = False
+    dx = int((PET_WIDTH - w._pet_width) / 2)
+    monkeypatch.setattr("src.ui.pet_window.random.randint", lambda a, b: b)
+    w._build_fsm_context()
+    assert w._wander_target_x == w._screen_rect.right() - dx - w._pet_width + 1
+
+
+@pytest.mark.parametrize("scale", [0.5, 2.0])
+def test_teleport_max_keeps_scaled_rect_on_screen(safe_pet_window, scale, monkeypatch):
+    from PyQt6.QtCore import QRect
+    from types import SimpleNamespace
+    w = safe_pet_window
+    w._pet_scale = scale
+    w._screen_rect = QRect(0, 0, 1920, 1080)
+    action = SimpleNamespace(name="teleport", elapsed_ms=400, duration_ms=1100,
+                             _position_applied=False, _origin_x=None, _origin_y=None)
+    monkeypatch.setattr(w._action_layer, "get_active", lambda: [action])
+    monkeypatch.setattr("src.ui.pet_window.random.randint", lambda a, b: b)
+    w._apply_action_positions()
+    assert w._pet_rect().right() == w._screen_rect.right()
+    assert w._pet_rect().bottom() == w._screen_rect.bottom()

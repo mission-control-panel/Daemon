@@ -267,15 +267,6 @@ class EmotionAnimator:
                 profile.particle_drift_x,
             )
 
-    def get_transform(
-        self,
-        pet_rect: object = None,
-        velocity_x: float = 0.0,
-        elapsed_ms: int = 0,
-    ) -> tuple[float, float, float]:
-        """Return (scale_x, scale_y, rotation) for the current emotion."""
-        return 1.0, 1.0, 0.0
-
     def get_body_color(self, base_color: QColor) -> QColor:
         """Return emotion-tinted body colour (or *base_color* for MIRTH)."""
         profile = EMOTION_PROFILES[self._current]
@@ -341,6 +332,10 @@ class EmotionAnimator:
         return {
             "mouth_shape": profile.mouth_shape,
         }
+
+    @property
+    def has_live_particles(self) -> bool:
+        return bool(self._particles.particles)
 
     def draw_particles(self, painter: QPainter | None) -> None:
         """Delegate particle rendering to the particle system."""

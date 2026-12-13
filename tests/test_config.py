@@ -205,6 +205,35 @@ def test_save_config_with_cleared_secret_deletes_credential(tmp_path, monkeypatc
     assert stored == []
 
 
+def test_save_config_leaves_bak_and_no_tmp(tmp_path):
+    import src.config as cfgmod
+    cfg_path = tmp_path / "daemon_config.json"
+    cfgmod.save_config({"pet": {"scale": 1.25}}, path=cfg_path)
+    assert json.loads(cfg_path.read_text(encoding="utf-8")) == {"pet": {"scale": 1.25}}
+    bak = tmp_path / "daemon_config.json.bak"
+    assert json.loads(bak.read_text(encoding="utf-8")) == {"pet": {"scale": 1.25}}
+    assert not list(tmp_path.glob("*.tmp.*"))
+
+
+def test_unique_tmp_path_names_unique(tmp_path):
+    from src.config import _unique_tmp_path
+    a = _unique_tmp_path(tmp_path / "daemon_config.json")
+    b = _unique_tmp_path(tmp_path / "daemon_config.json")
+    assert a != b
+    assert str(a).startswith(str(tmp_path / "daemon_config.json"))
+
+
+def test_load_config_falls_back_to_bak_on_corrupt_main(tmp_path):
+    config_file = tmp_path / "daemon_config.json"
+    config_file.write_text("{corrupt", encoding="utf-8")
+    (tmp_path / "daemon_config.json.bak").write_text(
+        json.dumps({"pet": {"scale": 2.5}}), encoding="utf-8")
+    with patch.dict(os.environ, {"OPENCODE_API_KEY": "test-key"}, clear=True):
+        with patch("src.config._CONFIG_PATH", config_file):
+            cfg = load_config(validate=False)
+    assert cfg["pet"]["scale"] == 2.5
+
+
 def test_secret_lookup_falls_back_to_credential_manager(monkeypatch):
     monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
     monkeypatch.setattr("src.config._credential_manager_value", lambda target: "stored-runtime-key")

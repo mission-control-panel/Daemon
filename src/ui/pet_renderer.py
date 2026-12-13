@@ -14,7 +14,7 @@ from src.constants import (
     ACCENT_YELLOW, ACCENT_RED,
     BUBBLE_BG, BUBBLE_BORDER, BUBBLE_TEXT_COLOR,
     BUBBLE_MAX_WIDTH, BUBBLE_PADDING, BUBBLE_CORNER_RADIUS, BUBBLE_FONT_SIZE,
-    HYPER_FLASH, SQUASH_STRETCH_DURATION_MS,
+    HYPER_FLASH,
 )
 from PyQt6.QtCore import QRectF, QPointF
 from PyQt6.QtGui import QPainterPath, QPolygon
@@ -31,20 +31,16 @@ class RenderContext:
     wander_direction: int    # -1 = left, 1 = right
     bubble_text: str
     drag_velocity_x: float   # used for drag rotation
-    scale: float             # devicePixelRatio, applied to all coord math
+    scale: float             # pet_scale only; multiplied into painter.scale
     cursor_x: int = 0        # global cursor x in logical pixels (same space as pet_x/pet_y)
     cursor_y: int = 0        # global cursor y in logical pixels
     state_elapsed_ms: int = 0
-    land_elapsed_ms: float = 0.0   # ms since last ground contact; 0.0 = no animation
     edge: str = "bottom"    # "bottom" | "left" | "top" | "right"
     facing: str = "right"   # direction along edge: "right" | "left" | "up" | "down"
     screen_rect: QRect = field(default_factory=lambda: QRect(0, 0, 0, 0))
     bubble_rect: QRect = field(default_factory=lambda: QRect(0, 0, 0, 0))
     emotion: 'Emotion | None' = None
     animator: 'EmotionAnimator | None' = None
-    takeoff_elapsed_ms: float = 0.0
-    title_land_elapsed_ms: float = 0.0
-    prepare_jump_elapsed_ms: float = 0.0
     action_stack: list = field(default_factory=list)
     ide_mode: bool = False          # True when a coding IDE is the foreground window
     render_coding_mode: bool = False
@@ -90,7 +86,7 @@ class PetRenderer:
         scale_x, scale_y, rotation = self._state_transform(ctx)
         if (rotation + expr_rot) != 0:
             painter.rotate(rotation + expr_rot)
-        painter.scale(scale_x * expr_sx, scale_y * expr_sy)
+        painter.scale(scale_x * ctx.scale * expr_sx, scale_y * ctx.scale * expr_sy)
 
         body_color = self._body_color(ctx)
         if expr_hue is not None:
@@ -173,39 +169,6 @@ class PetRenderer:
 
         if state == PetState.AUTONOMOUS_THINKING:
             return 1.0, 1.0, 0.0
-
-
-
-        if getattr(ctx, 'prepare_jump_elapsed_ms', 0.0) > 0:
-            ms = ctx.prepare_jump_elapsed_ms
-            frac = min(ms / 150.0, 1.0)
-            sx = 1.0 + frac * 0.3
-            sy = 1.0 - frac * 0.3
-            return sx, sy, 0.0
-
-        if getattr(ctx, 'takeoff_elapsed_ms', 0.0) > 0:
-            return 0.8, 1.3, 0.0
-            
-        if getattr(ctx, 'title_land_elapsed_ms', 0.0) > 0:
-            return 1.3, 0.7, 0.0
-
-        if ctx.land_elapsed_ms > 0:
-            ms = ctx.land_elapsed_ms
-            if ms < 120:
-                frac = ms / 120.0
-                sx = 1.25 + frac * 0.05
-                sy = 0.85 - frac * 0.15
-                return sx, sy, 0.0
-            elif ms < 240:
-                frac = (ms - 120) / 120.0
-                sx = 1.30 - frac * 0.55
-                sy = 0.70 + frac * 0.55
-                return sx, sy, 0.0
-            elif ms < SQUASH_STRETCH_DURATION_MS:
-                frac = (ms - 240) / (SQUASH_STRETCH_DURATION_MS - 240)
-                sx = 0.75 + frac * 0.25
-                sy = 1.25 - frac * 0.25
-                return sx, sy, 0.0
 
         return 1.0, 1.0, 0.0
 
@@ -443,7 +406,12 @@ class PetRenderer:
             font = painter.font()
             font.setPointSize(8)
             painter.setFont(font)
-            painter.drawText(px + PET_WIDTH, py - 10, "Zzz")
+            # Pet paints scaled about its center; anchor Zzz to that rect.
+            sw = PET_WIDTH * ctx.scale
+            painter.drawText(
+                int(ctx.pet_x + (PET_WIDTH - sw) / 2 + sw),
+                int(ctx.pet_y + (PET_HEIGHT - PET_HEIGHT * ctx.scale) / 2) - 10,
+                "Zzz")
 
         if state == PetState.THINKING:
             dots = ["•", " •", "  •"]
@@ -516,22 +484,26 @@ class PetRenderer:
             ("flash", alpha)           → white screen rect with alpha
         """
         kind = overlay[0]
-        px, py = ctx.pet_x, ctx.pet_y
+        # Scaled-about-center rect, matching how the pet itself is painted.
+        sw, sh = PET_WIDTH * ctx.scale, PET_HEIGHT * ctx.scale
+        px = ctx.pet_x + (PET_WIDTH - sw) / 2
+        py = ctx.pet_y + (PET_HEIGHT - sh) / 2
 
         if kind == "border":
             color, width = overlay[1], overlay[2]
             painter.setPen(QPen(QColor(color), width))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(px, py, PET_WIDTH, PET_HEIGHT,
-                                    PET_CORNER_RADIUS, PET_CORNER_RADIUS)
+            painter.drawRoundedRect(px, py, sw, sh,
+                                    PET_CORNER_RADIUS * ctx.scale,
+                                    PET_CORNER_RADIUS * ctx.scale)
 
         elif kind == "aura":
             color = overlay[1]
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(color))
-            cx = px + PET_WIDTH // 2
-            cy = py + PET_HEIGHT // 2
-            painter.drawEllipse(QPointF(cx, cy), PET_WIDTH, PET_HEIGHT)
+            cx = ctx.pet_x + PET_WIDTH // 2
+            cy = ctx.pet_y + PET_HEIGHT // 2
+            painter.drawEllipse(QPointF(cx, cy), sw, sh)
 
         elif kind == "flash":
             alpha = overlay[1]
@@ -539,8 +511,9 @@ class PetRenderer:
             c.setAlpha(alpha)
             painter.setBrush(QBrush(c))
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawRoundedRect(px, py, PET_WIDTH, PET_HEIGHT,
-                                    PET_CORNER_RADIUS, PET_CORNER_RADIUS)
+            painter.drawRoundedRect(px, py, sw, sh,
+                                    PET_CORNER_RADIUS * ctx.scale,
+                                    PET_CORNER_RADIUS * ctx.scale)
 
     # ── Speech Bubble ─────────────────────────────────────────────────────
 
@@ -553,7 +526,7 @@ class PetRenderer:
 
         fm = painter.fontMetrics()
         line_width = BUBBLE_MAX_WIDTH - 2 * BUBBLE_PADDING
-        lines = self._wrap_text(text, fm, line_width)
+        lines = self._wrap_cached(text, fm, line_width)
         line_h = fm.height()
         bubble_w = min(BUBBLE_MAX_WIDTH, max(fm.horizontalAdvance(l) for l in lines) + 2 * BUBBLE_PADDING)
         bubble_h = line_h * len(lines) + 2 * BUBBLE_PADDING
@@ -598,6 +571,21 @@ class PetRenderer:
         painter.setPen(QPen(QColor(BUBBLE_TEXT_COLOR)))
         for i, line in enumerate(lines):
             painter.drawText(bx + BUBBLE_PADDING, by + BUBBLE_PADDING + (i + 1) * int(line_h), line)
+
+    def _wrap_cached(self, text: str, fm: QFontMetrics, max_width: int) -> list:
+        # Key includes width so resize/rescale never serves a stale wrap.
+        # Font is fixed inside _draw_bubble, so (text, width) fully keys it.
+        cache = getattr(self, "_wrap_cache", None)
+        if cache is None:
+            cache = self._wrap_cache = {}
+        key = (text, int(max_width))
+        lines = cache.get(key)
+        if lines is None:
+            if len(cache) >= 16:
+                cache.clear()
+            lines = self._wrap_text(text, fm, max_width)
+            cache[key] = lines
+        return lines
 
     @staticmethod
     def _wrap_text(text: str, fm: QFontMetrics, max_width: int) -> list:

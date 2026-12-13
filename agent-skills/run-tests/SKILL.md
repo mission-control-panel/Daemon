@@ -1,6 +1,6 @@
 ---
 name: run-tests
-description: Use when running, debugging, or verifying the Daemon pytest suite before a commit. Enforces the strict pre-commit gate (full suite green + under 50s) and the safe_pet_window / mock_background_workers fixtures that prevent Qt event-loop pollution and zombie timers.
+description: Use when running, debugging, or verifying the Daemon pytest suite before a commit. Enforces the strict pre-commit gate (full suite green + under 50s) and the safe_pet_window fixture that prevents Qt event-loop pollution and zombie timers.
 version: 1.0.0
 author: Daemon Project
 license: MIT
@@ -59,7 +59,7 @@ py -m pytest --cov
    `QTimer`s and background workers → "Timers cannot be stopped from another
    thread", socket bind errors, 15s+ teardown hangs. Use the `safe_pet_window`
    fixture from `conftest.py`.
-2. **Use `mock_background_workers`** for any logic that lives outside the
+2. **Use `safe_pet_window`** for any logic that lives outside the
    background threads, so real `FastMCP`/`APMWorker`/`TTSWorker` threads never
    start.
 3. **Runtime must stay under 50s.** If it blows past, hunt the leak: an
@@ -75,8 +75,8 @@ py -m pytest --cov
    Windows setup. Always `py`.
 2. Building a `PetWindow` by hand "just to check one field" → event-loop
    pollution. Reach for `safe_pet_window`.
-3. Leaving real background workers running because `mock_background_workers`
-   wasn't applied → suite creep past 50s and port conflicts.
+3. Leaving real background workers running because `safe_pet_window`
+   wasn't used → suite creep past 50s and port conflicts.
 4. Committing with 1-2 red tests "that aren't related" → violates the gate.
    Fix or quarantine them properly first.
 5. Raising `--timeout` to mask a hang instead of fixing the leaked resource.
@@ -89,5 +89,5 @@ py -m pytest --cov
 - [ ] No `QObject::~QObject: Timers cannot be stopped from another thread`
       warnings in output
 - [ ] No port-already-in-use errors on `:4097` / `:4096`
-- [ ] `safe_pet_window` / `mock_background_workers` used wherever a window or
+- [ ] `safe_pet_window` used wherever a window or
       background worker was needed

@@ -80,7 +80,7 @@ done
   echo "## Key conventions"
   echo
   echo "- **Python launcher:** use \`py\` (never \`python\` / \`python3\`)."
-  echo "- **Pre-commit test gate:** \`py -m pytest tests/ -v\` must be green AND finish **under 50s**. Never instantiate \`PetWindow()\` directly - use the \`safe_pet_window\` / \`mock_background_workers\` fixtures."
+  echo "- **Pre-commit test gate:** \`py -m pytest tests/ -v\` must be green AND finish **under 50s**. Never instantiate \`PetWindow()\` directly - use the \`safe_pet_window\` fixture from \`tests/conftest.py\`."
   echo "- **Git:** work on \`task-<N>-<slug>\` branches, integrate via \`git merge --squash\`, then \`git branch -D\` it. Never commit to \`master\`. Never put an AI assistant name in a commit message. Use Conventional Commits."
   echo "- **Package boundaries:** \`ui -> autonomy -> {llm, system}\`. \`system\` must not import \`ui\`/\`llm\`; \`llm\` must not import \`ui\`; \`autonomy\` must not import \`ui\`."
   echo "- **Emotions are system-driven only.** The LLM may drive physical animations (\`change_visual_state\`) but never set emotions / colors / eye states."

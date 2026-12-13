@@ -32,6 +32,20 @@ def test_wrap_text_preserves_explicit_newlines(qapp):
     assert wrapped == ["line one", "line two"]
 
 
+def test_wrap_cache_reuses_same_text_width_and_recomputes_on_width_change(qapp):
+    """_draw_bubble wrap cache: same (text,width) reuses, width change recomputes."""
+    font = QFont("Segoe UI")
+    fm = QFontMetrics(font)
+    renderer = PetRenderer()
+    text = "Hello world from a test string that should wrap"
+    first = renderer._wrap_cached(text, fm, 100)
+    second = renderer._wrap_cached(text, fm, 100)
+    assert second is first
+    wider = renderer._wrap_cached(text, fm, 1000)
+    assert wider is not first
+    assert wider == PetRenderer._wrap_text(text, fm, 1000)
+
+
 def test_eye_angle_right():
     pet_cx, pet_cy = 120.0, 525.0
     cursor_x, cursor_y = 200, 525
@@ -349,6 +363,78 @@ def test_bubble_rendering_with_floats(qapp):
         painter.end()
 
 
+def test_render_scale_applies_ctx_scale(qapp):
+    """ctx.scale (pet_scale) must reach the painter."""
+    from unittest.mock import MagicMock
+    from src.ui.pet_renderer import PetRenderer, RenderContext
+    from src.pet_fsm import PetState
+
+    renderer = PetRenderer()
+    renderer._draw_body = MagicMock()
+    renderer._draw_eyes = MagicMock()
+    renderer._draw_mouth = MagicMock()
+    mock_painter = MagicMock()
+    ctx = RenderContext(
+        state=PetState.CELEBRATE, pet_x=10, pet_y=10,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0,
+        wander_direction=1, bubble_text="", scale=1.5,
+        drag_velocity_x=0,
+    )
+    renderer.render(mock_painter, ctx)
+    mock_painter.scale.assert_called_with(1.5, 1.5)
+
+
+def test_sleep_zzz_anchored_to_scaled_pet(qapp):
+    """Zzz is drawn after restore(): it must anchor to the scaled rect,
+    not unscaled PET_WIDTH/PET_HEIGHT (pet paints scaled about center)."""
+    from unittest.mock import MagicMock
+    from src.ui.pet_renderer import PetRenderer, RenderContext
+    from src.pet_fsm import PetState
+    from src.constants import PET_WIDTH, PET_HEIGHT
+
+    mock_painter = MagicMock()
+    ctx = RenderContext(
+        state=PetState.SLEEP, pet_x=100, pet_y=100,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0,
+        wander_direction=1, bubble_text="", scale=2.0,
+        drag_velocity_x=0,
+    )
+    PetRenderer()._draw_state_overlay(mock_painter, ctx)
+    drawn_left = 100 + (PET_WIDTH - PET_WIDTH * 2.0) / 2
+    drawn_top = 100 + (PET_HEIGHT - PET_HEIGHT * 2.0) / 2
+    assert mock_painter.drawText.call_args[0] == (
+        drawn_left + PET_WIDTH * 2.0, drawn_top - 10, "Zzz")
+
+
+def test_border_aura_overlays_use_scaled_rect(qapp):
+    """Border/aura overlays must match the scaled drawn pet rect."""
+    from unittest.mock import MagicMock
+    from src.ui.pet_renderer import PetRenderer, RenderContext
+    from src.pet_fsm import PetState
+    from src.constants import PET_WIDTH, PET_HEIGHT
+    from PyQt6.QtCore import QPointF
+
+    mock_painter = MagicMock()
+    ctx = RenderContext(
+        state=PetState.IDLE, pet_x=100, pet_y=100,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0,
+        wander_direction=1, bubble_text="", scale=2.0,
+        drag_velocity_x=0,
+    )
+    renderer = PetRenderer()
+    drawn_left = 100 + (PET_WIDTH - PET_WIDTH * 2.0) / 2
+    drawn_top = 100 + (PET_HEIGHT - PET_HEIGHT * 2.0) / 2
+    from PyQt6.QtGui import QColor
+    renderer._draw_overlay(mock_painter, ctx, ("border", QColor("#FF0000"), 2))
+    assert mock_painter.drawRoundedRect.call_args[0][:4] == (
+        drawn_left, drawn_top, PET_WIDTH * 2.0, PET_HEIGHT * 2.0)
+    mock_painter.reset_mock()
+    renderer._draw_overlay(mock_painter, ctx, ("aura", QColor("#FF0000")))
+    center, rx, ry = mock_painter.drawEllipse.call_args[0]
+    assert (center.x(), center.y()) == (100 + PET_WIDTH / 2, 100 + PET_HEIGHT / 2)
+    assert (rx, ry) == (PET_WIDTH * 2.0, PET_HEIGHT * 2.0)
+
+
 def test_perimeter_speedlines_with_float_pet_coords():
     """drawLine must not crash when pet coords are floats."""
     from PyQt6.QtGui import QImage, QPainter
@@ -373,7 +459,6 @@ def test_perimeter_speedlines_with_float_pet_coords():
         cursor_x=0,
         cursor_y=0,
         state_elapsed_ms=0,
-        land_elapsed_ms=0,
         edge="bottom",
         facing="right",
     )

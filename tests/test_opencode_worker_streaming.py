@@ -66,6 +66,34 @@ def test_streaming_404_preserves_non_streaming_response():
     assert any(url.endswith("/prompt") for url in calls)
 
 
+def test_extract_dialogue_stream_preserves_unicode():
+    from src.llm import extract_dialogue_stream
+
+    assert extract_dialogue_stream('[{"dialogue":"café ☕"}]') == "café ☕"
+    assert extract_dialogue_stream('[{"dialogue":"café ☕') == "café ☕"
+    # JSON-escaped sequences still decode.
+    assert extract_dialogue_stream('[{"dialogue":"caf\\u00e9\\nnext"}]') == "café\nnext"
+
+
+def test_sse_read_timeout_tolerates_long_pauses():
+    event = (
+        'data: {"type":"message.part.updated","properties":{"part":'
+        '{"sessionID":"s1","type":"text","text":"[{\\"dialogue\\":\\"hi\\"}]"}}}'
+    )
+    response = MagicMock()
+    response.status_code = 200
+    response.iter_lines.return_value = iter([event])
+
+    partial = []
+    worker = OpencodeWorker(prompt="test")
+    worker.partial_response.connect(partial.append)
+    with patch("src.llm.opencode_worker.requests.get", return_value=response) as get:
+        worker._consume_events("s1")
+
+    assert get.call_args.kwargs["timeout"] == (2, 30)
+    assert "".join(partial) == "hi"
+
+
 def test_abort_closes_stream_and_requests_session_abort():
     response = MagicMock()
     response.status_code = 200

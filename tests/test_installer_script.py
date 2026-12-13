@@ -28,3 +28,17 @@ def test_build_script_requires_iscc_and_builds_app_first():
     assert "build.ps1" in BUILD
     assert "ISCC" in BUILD
     assert "daemon_setup.iss" in BUILD
+
+
+def test_build_script_always_rebuilds_app():
+    # No existence guard: a stale dist\Daemon\Daemon.exe must never be
+    # silently repackaged as if it were built from current source.
+    assert "Daemon.exe missing" not in BUILD
+    assert "Test-Path (Join-Path $root 'dist\\Daemon\\Daemon.exe')" not in BUILD
+    assert "& powershell -ExecutionPolicy Bypass -File (Join-Path $root 'build.ps1')" in BUILD
+
+
+def test_installer_warns_when_opencode_missing():
+    assert "[Code]" in ISS
+    assert "opencode.exe" in ISS
+    assert "MsgBox" in ISS

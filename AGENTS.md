@@ -37,8 +37,8 @@ Machine-readable commands: `.agent/manifest.yaml`.
   Enforced by `tests/test_package_layout.py`. Prefer `src.ui.X`/`src.system.X`
   over legacy root wrappers.
 - **Tests:** never instantiate `PetWindow()` raw in tests (Qt timer/thread
-  pollution, port-4097 clashes, 15s+ hangs). Use `safe_pet_window` and
-  `mock_background_workers` from `tests/conftest.py`. Pre-commit gate:
+  pollution, port-4097 clashes, 15s+ hangs). Use `safe_pet_window`
+  from `tests/conftest.py`. Pre-commit gate:
   `py -m pytest tests/ -v` green **and < 50s**; fix failures locally first.
   Inner loop: affected tests only (see manifest), full suite before commit.
 - **Git:** branch `task-<N>-<slug>`, squash-merge to `master`, delete branch.

@@ -4,11 +4,10 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path $PSScriptRoot -Parent
-if (-not (Test-Path (Join-Path $root 'dist\Daemon\Daemon.exe'))) {
-    Write-Host "dist\Daemon\Daemon.exe missing - running build.ps1 first..."
-    & powershell -ExecutionPolicy Bypass -File (Join-Path $root 'build.ps1')
-    if ($LASTEXITCODE -ne 0) { throw "build.ps1 failed" }
-}
+# Always rebuild: never repackage a stale dist\Daemon\Daemon.exe.
+Write-Host "Running build.ps1 ..."
+& powershell -ExecutionPolicy Bypass -File (Join-Path $root 'build.ps1')
+if ($LASTEXITCODE -ne 0) { throw "build.ps1 failed" }
 
 $iscc = (Get-Command ISCC -ErrorAction SilentlyContinue).Source
 if (-not $iscc) {

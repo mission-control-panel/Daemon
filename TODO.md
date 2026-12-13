@@ -4,29 +4,29 @@ Source: full-repo A–Z audit 2026-12-13 (`docs/audit-2026-12-13.md`; suite at a
 
 ## Must fix
 
-- [ ] **1. Force Sleep toggle doesn't keep the pet asleep** (`src/ui/pet_window.py:2391-2395`, `src/pet_fsm.py:150-154`) — `_forced_sleep` never reaches the FSM; next tick exits SLEEP→IDLE when idle <300s. Fix: `forced_sleep` in FSMContext + early SLEEP return; reset idle on uncheck. Test `_on_sleep_toggle`.
-- [ ] **2. Jump/dash/float accumulate offsets and fling the pet** (`src/ui/pet_window.py:3096-3116`) — `+=` per 33ms tick sums to ≈−617px (jump) / ≈+578px (dash). Fix: origin-relative absolute offsets. Test `_apply_action_positions`.
-- [ ] **3. Pet Size never reaches the painter; squash transforms dead** (`src/ui/pet_renderer.py:34,93`) — `ctx.scale` unused in drawing while hit-rects multiply by it; `_state_transform` early-returns for all 11 states. Fix: pet_scale-only ctx.scale into `painter.scale`, drop DPR from rects (reuse `_pet_width/_pet_height`), resurrect-or-delete squash blocks + plumbing.
-- [ ] **4. Packaged build silently ships incomplete** (`build.ps1`, `daemon.spec:4-7`, `.opencode/opencode.json:18-19`) — ffmpeg staging failure only warns and spec silently omits `bin/`; bundled config references `.opencode/plugins/graphify.js` not in spec datas. Fix: pin ffmpeg + SHA256 and throw on staging failure; assert `bin/ffmpeg.exe` in release.yml; bundle `.opencode/plugins` or drop the plugin line.
-- [ ] **5. Thought-log rotation can drop the reply being dispatched** (`src/ui/pet_window.py:3140-3158`) — text-mode `seek(25000)` + `readline()` raises `UnicodeDecodeError` (not caught `OSError`) mid-multibyte char. Fix: binary rotation (cut after first `\n`). Test with multibyte char at cut.
+- [x] **1. Force Sleep toggle doesn't keep the pet asleep** (`src/ui/pet_window.py:2391-2395`, `src/pet_fsm.py:150-154`) — `_forced_sleep` never reaches the FSM; next tick exits SLEEP→IDLE when idle <300s. Fix: `forced_sleep` in FSMContext + early SLEEP return; reset idle on uncheck. Test `_on_sleep_toggle`.
+- [x] **2. Jump/dash/float accumulate offsets and fling the pet** (`src/ui/pet_window.py:3096-3116`) — `+=` per 33ms tick sums to ≈−617px (jump) / ≈+578px (dash). Fix: origin-relative absolute offsets. Test `_apply_action_positions`.
+- [x] **3. Pet Size never reaches the painter; squash transforms dead** (`src/ui/pet_renderer.py:34,93`) — `ctx.scale` unused in drawing while hit-rects multiply by it; `_state_transform` early-returns for all 11 states. Fix: pet_scale-only ctx.scale into `painter.scale`, drop DPR from rects (reuse `_pet_width/_pet_height`), resurrect-or-delete squash blocks + plumbing.
+- [x] **4. Packaged build silently ships incomplete** (`build.ps1`, `daemon.spec:4-7`, `.opencode/opencode.json:18-19`) — ffmpeg staging failure only warns and spec silently omits `bin/`; bundled config references `.opencode/plugins/graphify.js` not in spec datas. Fix: pin ffmpeg + SHA256 and throw on staging failure; assert `bin/ffmpeg.exe` in release.yml; bundle `.opencode/plugins` or drop the plugin line.
+- [x] **5. Thought-log rotation can drop the reply being dispatched** (`src/ui/pet_window.py:3140-3158`) — text-mode `seek(25000)` + `readline()` raises `UnicodeDecodeError` (not caught `OSError`) mid-multibyte char. Fix: binary rotation (cut after first `\n`). Test with multibyte char at cut.
 
 ## Should fix
 
-- [ ] **6. Tagged releases bypass tests and smoke** (`.github/workflows/release.yml`, `tests.yml`) — test job never triggers on tags; `smoke_packed.ps1` in no workflow. Fix: test+smoke jobs in release.yml gated by `needs:`.
-- [ ] **7. MCP read tools ungated inside repo root** (`src/mcp_server.py:65,482-492,588-609,1118-1129`) — `.json` reads + memory/diary tools have no consent check; prompt injection via screen text can reach config/brain files in source layout. Fix: deny config/brain/diary paths by name; memory reads behind default-false consent. (Live JSON currently key-free — defense in depth.)
-- [ ] **8. MCP negative limit dumps store; git subprocesses unbounded** (`src/mcp_server.py:761,709-726`) — clamp `limit` to [0,50], cap `get_memory`, `timeout=10` on git calls. Tests for negative limit + timeout.
-- [ ] **9. UIA element walk unbounded** (`src/system/uia_navigator.py:258-283,352-377`) — iterative walk with ~5,000-node / ~12-depth budget; patterns only for matched element; catch `RecursionError` class. Test with deep fake tree.
-- [ ] **10. Config save not crash-safe** (`src/config.py:701-704`) — fixed tmp name, no fsync, no `.bak`, load has no fallback. Reuse `persistence.py` atomic-write + `.bak` fallback on decode error.
-- [ ] **11. Coalescer flush writes whole brain up to 3×** (`src/write_coalescer.py:52-86`) — shared BrainStore saved once per flush after in-memory diary migrate/prune.
-- [ ] **12. SSE streaming dies on >1s gaps; non-ASCII mojibake** (`src/llm/opencode_worker.py:411`, `src/llm/__init__.py:39,50`) — read timeout `(2,30)`; replace `unicode_escape` decode with `json.loads` fallback. Tests with fake slow stream + `café ☕`.
-- [ ] **13. MCP schema failure cached forever** (`src/llm/mcp_client.py:234-267`) — timestamp empty cache, retry after ~30s; update the pinning test.
-- [ ] **14. Installer reuses stale exe** (`installer/build-installer.ps1:7-11`) — always run `build.ps1` (drop Test-Path guard); strengthen test beyond substring.
-- [ ] **15. PERIMETER never transitions to SLEEP** (`src/pet_fsm.py:144-154`) — sleep check before perimeter-stay return. FSM test: PERIMETER + idle≥300 → SLEEP.
-- [ ] **16. Wipe-memory leaves RAG/fast-path serving wiped facts** (`pet_window.py` `_on_wipe_memory`) — call `_refresh_rag_records()` after clears; extend wipe test to assert absence.
-- [ ] **17. Health check runs once 3s after boot** (`pet_window.py:412-416`) — repeat every 10s, probe timeout ~0.5s (off UI thread ideally).
-- [ ] **18. Ghost-summary failure = 15s invisible hang on quit** (`pet_window.py` `_force_quit_app`/`_trigger_ghost_summarization`) — connect `error_occurred` to completion path.
-- [ ] **19. Behavior tick UIA read every 1s while idle** (`src/autonomy/behavior_controller.py:299,394-405,578,630,694-700`) — pass fetched window title through; gate signature recompute behind 30s cooldown.
-- [ ] **20. Typing buffer not cleared on window switch** (`src/system/typing_buffer.py:67-96`) — clear when foreground hwnd changes (residual after IDE-mode prompt gate). Test window-switch clear.
+- [x] **6. Tagged releases bypass tests and smoke** (`.github/workflows/release.yml`, `tests.yml`) — test job never triggers on tags; `smoke_packed.ps1` in no workflow. Fix: test+smoke jobs in release.yml gated by `needs:`.
+- [x] **7. MCP read tools ungated inside repo root** (`src/mcp_server.py:65,482-492,588-609,1118-1129`) — `.json` reads + memory/diary tools have no consent check; prompt injection via screen text can reach config/brain files in source layout. Fix: deny config/brain/diary paths by name; memory reads behind default-false consent. (Live JSON currently key-free — defense in depth.)
+- [x] **8. MCP negative limit dumps store; git subprocesses unbounded** (`src/mcp_server.py:761,709-726`) — clamp `limit` to [0,50], cap `get_memory`, `timeout=10` on git calls. Tests for negative limit + timeout.
+- [x] **9. UIA element walk unbounded** (`src/system/uia_navigator.py:258-283,352-377`) — iterative walk with ~5,000-node / ~12-depth budget; patterns only for matched element; catch `RecursionError` class. Test with deep fake tree.
+- [x] **10. Config save not crash-safe** (`src/config.py:701-704`) — fixed tmp name, no fsync, no `.bak`, load has no fallback. Reuse `persistence.py` atomic-write + `.bak` fallback on decode error.
+- [x] **11. Coalescer flush writes whole brain up to 3×** (`src/write_coalescer.py:52-86`) — shared BrainStore saved once per flush after in-memory diary migrate/prune.
+- [x] **12. SSE streaming dies on >1s gaps; non-ASCII mojibake** (`src/llm/opencode_worker.py:411`, `src/llm/__init__.py:39,50`) — read timeout `(2,30)`; replace `unicode_escape` decode with `json.loads` fallback. Tests with fake slow stream + `café ☕`.
+- [x] **13. MCP schema failure cached forever** (`src/llm/mcp_client.py:234-267`) — timestamp empty cache, retry after ~30s; update the pinning test.
+- [x] **14. Installer reuses stale exe** (`installer/build-installer.ps1:7-11`) — always run `build.ps1` (drop Test-Path guard); strengthen test beyond substring.
+- [x] **15. PERIMETER never transitions to SLEEP** (`src/pet_fsm.py:144-154`) — sleep check before perimeter-stay return. FSM test: PERIMETER + idle≥300 → SLEEP.
+- [x] **16. Wipe-memory leaves RAG/fast-path serving wiped facts** (`pet_window.py` `_on_wipe_memory`) — call `_refresh_rag_records()` after clears; extend wipe test to assert absence.
+- [x] **17. Health check runs once 3s after boot** (`pet_window.py:412-416`) — repeat every 10s, probe timeout ~0.5s (off UI thread ideally).
+- [x] **18. Ghost-summary failure = 15s invisible hang on quit** (`pet_window.py` `_force_quit_app`/`_trigger_ghost_summarization`) — connect `error_occurred` to completion path.
+- [x] **19. Behavior tick UIA read every 1s while idle** (`src/autonomy/behavior_controller.py:299,394-405,578,630,694-700`) — pass fetched window title through; gate signature recompute behind 30s cooldown.
+- [x] **20. Typing buffer not cleared on window switch** (`src/system/typing_buffer.py:67-96`) — clear when foreground hwnd changes (residual after IDE-mode prompt gate). Test window-switch clear.
 
 ## Smaller leftovers
 

@@ -6,6 +6,8 @@ import time
 from collections import deque
 from PyQt6.QtCore import QObject, pyqtSignal, QTimer
 
+from src.system.active_window import get_foreground_hwnd
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -18,9 +20,12 @@ class TypingBuffer(QObject):
     text_updated = pyqtSignal()
     debounce_restart = pyqtSignal()  # emitted from pynput thread; main thread restarts timer
 
-    def __init__(self, max_chars: int = 500, parent=None, idle_timeout: int = 60):
+    def __init__(self, max_chars: int = 500, parent=None, idle_timeout: int = 60,
+                 foreground_hwnd_provider=None):
         super().__init__(parent)
         self._buffer = deque(maxlen=max_chars)
+        self._foreground_hwnd_provider = foreground_hwnd_provider or get_foreground_hwnd
+        self._last_hwnd: int | None = None
         self._last_keystroke_time = ctypes.c_double(time.time())
         self._idle_timeout = idle_timeout
         self._listener = None
@@ -71,6 +76,9 @@ class TypingBuffer(QObject):
                 logger.debug("TypingBuffer idle timeout: clearing %d chars", len(self._buffer))
                 self._buffer.clear()
             return ""
+        # Sampling path must not leak across windows either: same fail-open
+        # clear as _on_press (unknown hwnd/exception leaves buffer intact).
+        self._clear_on_window_switch()
         if not self._buffer:
             return ""
         text = "".join(self._buffer)
@@ -78,7 +86,26 @@ class TypingBuffer(QObject):
         formatted = text.replace("\n", "\n  > ")
         return f"Recent Typing:\n  > {formatted}"
 
+    def _clear_on_window_switch(self) -> None:
+        # Typed in one window must not leak into the next window's
+        # prompt context: clear when the foreground HWND changes
+        # since the last keystroke. Unknown HWND (0/provider error)
+        # leaves the buffer and baseline untouched; the first observed
+        # HWND only sets the baseline (never clears).
+        try:
+            hwnd = int(self._foreground_hwnd_provider() or 0)
+        except Exception:
+            return
+        if not hwnd:
+            return
+        if self._last_hwnd is not None and hwnd != self._last_hwnd:
+            if self._buffer:
+                logger.debug("TypingBuffer window switch: clearing %d chars", len(self._buffer))
+            self._buffer.clear()
+        self._last_hwnd = hwnd
+
     def _on_press(self, key):
+        self._clear_on_window_switch()
         self._last_keystroke_time.value = time.time()
         if hasattr(key, 'char') and key.char is not None:
             self._buffer.append(key.char)

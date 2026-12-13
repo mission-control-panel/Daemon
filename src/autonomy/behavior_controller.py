@@ -100,6 +100,8 @@ class BehaviorController:
 
         # Boredom backoff
         self._last_context_snapshot: tuple | None = None
+        self._context_signature_cache: tuple | None = None
+        self._context_signature_at = 0.0
         self._idle_backoff_seconds = 0.0
         self._base_boredom_interval = float(base_boredom_interval)
         self._max_idle_backoff = float(max_idle_backoff)
@@ -311,7 +313,7 @@ class BehaviorController:
             if self._emotion_timer_sec >= EMOTION_TICK_SEC:
                 self._emotion_timer_sec = 0.0
                 old_emotion = self._current_emotion
-                self._current_emotion = self._evaluate_emotion()
+                self._current_emotion = self._evaluate_emotion(current_window)
                 if old_emotion != self._current_emotion:
                     self._event_bus.emit_emotion_shifted(
                         old_emotion.name, self._current_emotion.name
@@ -380,7 +382,7 @@ class BehaviorController:
 
             # P2: Active Chat Delta
             if self._chat_timer_sec >= chat_threshold and self._has_significant_delta(current_window):
-                self._trigger_chat()
+                self._trigger_chat(current_window)
                 return
 
             # P3: Joke (APM < 20) — only if no active backoff
@@ -399,15 +401,15 @@ class BehaviorController:
                         return
 
                 # 1. Update stability and base timer first
-                if not self._is_context_stable():
+                if not self._is_context_stable(current_window):
                     self._idle_backoff_seconds = self._base_boredom_interval
-                    self._last_context_snapshot = self._get_context_signature()
+                    self._last_context_snapshot = self._get_context_signature(current_window)
                     self._last_boredom_fsm_time = time.time()
 
                 # 2. Check if it's time to fire
                 elapsed = time.time() - self._last_boredom_fsm_time
                 if elapsed >= self._idle_backoff_seconds:
-                    self._trigger_boredom_fsm()
+                    self._trigger_boredom_fsm(current_window)
                     self._last_boredom_fsm_time = time.time()
                     self._last_boredom_trigger_time = current_time
 
@@ -497,7 +499,7 @@ class BehaviorController:
             idle_seconds=self._idle_seconds
         )
 
-    def _trigger_chat(self) -> None:
+    def _trigger_chat(self, current_window: str | None = None) -> None:
         """Handle active chat: publish event, draw from thought pool."""
         from src.log_context import set_correlation_id
         set_correlation_id()
@@ -509,7 +511,11 @@ class BehaviorController:
         self._last_autonomous_fire_time = time.monotonic()
         draw_type = "code_assist" if self._in_ide_mode else "typing_reaction"
         from src.system.active_window import normalize_window_title
-        ide_name = normalize_window_title(get_active_window_title()) if self._in_ide_mode else ""
+        if self._in_ide_mode:
+            title = current_window if current_window is not None else get_active_window_title()
+            ide_name = normalize_window_title(title or "")
+        else:
+            ide_name = ""
         self._event_bus.emit_autonomous_trigger(
             "active_chat", self._current_apm, self._idle_seconds,
             draw_type=draw_type, ide_mode=self._in_ide_mode, ide_name=ide_name
@@ -539,7 +545,7 @@ class BehaviorController:
         except Exception:
             pass
 
-    def _trigger_boredom_fsm(self) -> None:
+    def _trigger_boredom_fsm(self, current_window: str | None = None) -> None:
         """Handle boredom: publish event."""
         from src.log_context import set_correlation_id
         set_correlation_id()
@@ -549,7 +555,11 @@ class BehaviorController:
         self._last_autonomous_fire_time = time.monotonic()
         draw_type = "code_assist" if self._in_ide_mode else "idle_thought"
         from src.system.active_window import normalize_window_title
-        ide_name = normalize_window_title(get_active_window_title()) if self._in_ide_mode else ""
+        if self._in_ide_mode:
+            title = current_window if current_window is not None else get_active_window_title()
+            ide_name = normalize_window_title(title or "")
+        else:
+            ide_name = ""
         self._event_bus.emit_autonomous_trigger(
             "boredom", self._current_apm, self._idle_seconds,
             draw_type=draw_type, ide_mode=self._in_ide_mode, ide_name=ide_name
@@ -562,7 +572,7 @@ class BehaviorController:
 
     # ── Emotion Evaluation ──────────────────────────────────────────
 
-    def _evaluate_emotion(self) -> Emotion:
+    def _evaluate_emotion(self, current_window: str | None = None) -> Emotion:
         """Determine current emotion from OS context.
 
         Pure function based on current state — no side effects.
@@ -570,12 +580,14 @@ class BehaviorController:
         falls back to the built-in priority chain.
         """
         # ── Plugin rules (higher precedence) ──
-        plugin_emotion = self._evaluate_plugin_emotion()
+        plugin_emotion = self._evaluate_plugin_emotion(current_window)
         if plugin_emotion is not None:
             return plugin_emotion
 
         # ── Built-in rules ──
-        window = get_active_window_title().lower()
+        if current_window is None:
+            current_window = get_active_window_title()
+        window = (current_window or "").lower()
         win_title = window  # Reuse cached value
 
         # FEAR: Task manager / activity monitor
@@ -611,7 +623,7 @@ class BehaviorController:
         # MIRTH: Default
         return Emotion.MIRTH
 
-    def _evaluate_plugin_emotion(self) -> Emotion | None:
+    def _evaluate_plugin_emotion(self, current_window: str | None = None) -> Emotion | None:
         """Check plugin emotion rules. Returns an Emotion or None.
 
         Plugins run at their registered priority order (lower = first).
@@ -627,7 +639,7 @@ class BehaviorController:
         context = {
             "apm": self._current_apm,
             "idle_seconds": self._idle_seconds,
-            "window_title": get_active_window_title() or "",
+            "window_title": (current_window if current_window is not None else get_active_window_title()) or "",
             "typing_content": self._typing_buffer.get_context() if self._typing_buffer else "",
             "window_switch_count": self._window_switch_count,
             "last_risky_match": self._last_risky_match,
@@ -691,17 +703,30 @@ class BehaviorController:
 
         return window_changed or typing_burst
 
-    def _get_context_signature(self) -> tuple:
-        """Generate a hashable signature of the current context."""
-        window = get_active_window_title() or ""
+    def _get_context_signature(self, current_window: str | None = None) -> tuple:
+        """Generate a hashable signature of the current context.
+
+        Recompute (incl. the UIA foreground-text read) at most every
+        30s; between recomputes the cached signature is returned.
+        """
+        now = time.monotonic()
+        if (
+            self._context_signature_cache is not None
+            and now - self._context_signature_at < 30.0
+        ):
+            return self._context_signature_cache
+        window = (current_window if current_window is not None else get_active_window_title()) or ""
         typing = self._typing_buffer.get_context() if self._typing_buffer else ""
         screen = ScreenReader.get_foreground_text() or ""
         screen_hash = hash(screen[:500]) if screen else 0
-        return (window, self._current_apm, len(typing), screen_hash)
+        signature = (window, self._current_apm, len(typing), screen_hash)
+        self._context_signature_cache = signature
+        self._context_signature_at = now
+        return signature
 
-    def _is_context_stable(self) -> bool:
+    def _is_context_stable(self, current_window: str | None = None) -> bool:
         """Check if context has remained unchanged since last snapshot."""
-        current = self._get_context_signature()
+        current = self._get_context_signature(current_window)
         if self._last_context_snapshot is None:
             self._last_context_snapshot = current
             return False

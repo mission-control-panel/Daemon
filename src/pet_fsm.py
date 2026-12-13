@@ -45,6 +45,7 @@ class FSMContext:
     autonomous_query_pending: bool
     edge: str = "bottom"      # "bottom" | "left" | "top" | "right"
     facing: str = "right"     # direction along edge
+    forced_sleep: bool = False
 
 
 class PetFSM:
@@ -86,6 +87,10 @@ class PetFSM:
         # Priority 2: FALLING
         if ctx.is_falling:
             return PetState.FALLING
+
+        # Forced sleep (menu toggle) holds until toggled off, regardless of idle.
+        if getattr(ctx, "forced_sleep", False):
+            return PetState.SLEEP
 
         # Priority 3: CHASE (minimum dwell 500ms to prevent cursor jitter thrashing)
         if not ctx.query_pending:
@@ -141,17 +146,17 @@ class PetFSM:
         if ctx.autonomous_query_pending:
             return PetState.AUTONOMOUS_THINKING
 
-        # Priority 13: PERIMETER
-        if ctx.wander_due and cur == PetState.IDLE:
-            return PetState.PERIMETER
-        if cur == PetState.PERIMETER:
-            return PetState.PERIMETER
-
-        # Priority 14: SLEEP
+        # Priority 13: SLEEP (before PERIMETER so a wandering pet can sleep)
         if ctx.idle_seconds >= SLEEP_IDLE_SECONDS:
             return PetState.SLEEP
         if cur == PetState.SLEEP and ctx.idle_seconds < SLEEP_IDLE_SECONDS:
             return PetState.IDLE
+
+        # Priority 14: PERIMETER
+        if ctx.wander_due and cur == PetState.IDLE:
+            return PetState.PERIMETER
+        if cur == PetState.PERIMETER:
+            return PetState.PERIMETER
 
         # Priority 15: IDLE (default)
         return PetState.IDLE

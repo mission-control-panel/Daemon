@@ -18,7 +18,7 @@ LLM call the *actual* MCP server:
   server-side (one canonical action path);
 * all 23 tools become available, not just the 3 that were hardcoded.
 
-The Daemon MCP server exposes an SSE endpoint (FastMCP) on
+The Daemon MCP server exposes an SSE endpoint (MCPServer) on
 ``mcp.host:mcp.port`` (default ``127.0.0.1:4097``). We connect over SSE using
 the ``mcp`` SDK.
 
@@ -160,11 +160,14 @@ class DaemonMCPClient:
         self,
         base_url: str,
         session_cm_factory: Optional[Callable[[], Any]] = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._base_url = base_url
         # Injected only for tests; otherwise we dial the real SSE endpoint.
         self._session_cm_factory = session_cm_factory
+        self._clock = clock
         self._schema_cache: Optional[list[dict]] = None
+        self._schema_failure_at: Optional[float] = None
         self._lock = threading.Lock()
 
     # ── async core ────────────────────────────────────────────────────────
@@ -231,17 +234,31 @@ class DaemonMCPClient:
     async def _with_timeout(coro, seconds: float):
         return await asyncio.wait_for(coro, timeout=seconds)
 
+    # Empty-cache failures (e.g. MCP server not up yet at first request)
+    # are retried after this many seconds instead of being pinned forever.
+    SCHEMA_FAILURE_RETRY_SECONDS = 30.0
+
+    def _empty_cache_retry_due(self) -> bool:
+        return (
+            self._schema_cache == []
+            and self._schema_failure_at is not None
+            and self._clock() - self._schema_failure_at >= self.SCHEMA_FAILURE_RETRY_SECONDS
+        )
+
     def get_tool_schema(self, force_refresh: bool = False) -> list[dict]:
         with self._lock:
-            if self._schema_cache is None or force_refresh:
+            if force_refresh or self._schema_cache is None or self._empty_cache_retry_due():
                 try:
                     self._schema_cache = self.list_tools()
+                    self._schema_failure_at = None
                 except Exception as exc:  # timeout / connection / handshake errors
                     logger.warning("MCP schema fetch failed (%s); tools disabled this run", exc)
                     # Keep a previously known-good catalog. A transient server
                     # failure must not erase schemas for in-flight workers.
                     if self._schema_cache is None:
                         self._schema_cache = []
+                    if self._schema_cache == []:
+                        self._schema_failure_at = self._clock()
             return self._schema_cache
 
 

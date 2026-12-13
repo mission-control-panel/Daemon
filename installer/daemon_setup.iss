@@ -44,3 +44,17 @@ Filename: "{app}\Daemon.exe"; Description: "Launch Daemon"; Flags: nowait postin
 ; NOTE: Daemon's writable data (config/memory) lives under %LOCALAPPDATA%\Daemon
 ; in packaged mode, outside {app} when a custom dir is chosen and untouched by
 ; the uninstaller either way -- uninstalling retains user data by design.
+
+[Code]
+function OpencodeOnPath: Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\where.exe'), 'opencode.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+
+procedure InitializeWizard;
+begin
+  if not OpencodeOnPath then
+    MsgBox('opencode.exe was not found on PATH. Daemon chat features need the opencode CLI (https://opencode.ai); the pet UI and TTS still work without it. You can install opencode later.', mbInformation, MB_OK);
+end;

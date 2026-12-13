@@ -535,5 +535,51 @@ class TestBordomGuardUsesRefillFlag(unittest.TestCase):
         self.assertFalse(ctrl._should_fire_autonomous("boredom"))
 
 
+class TestTickFetchesTitleOnce(unittest.TestCase):
+    """Audit #19: one title fetch per tick, passed to helpers."""
+
+    def test_emotion_eval_reuses_tick_title(self):
+        controller = _make_controller()
+        controller._emotion_timer_sec = 999
+        with patch(
+            "src.autonomy.behavior_controller.get_active_window_title",
+            return_value="VS Code - main.py",
+        ) as fetch:
+            controller.tick(1.0)
+        self.assertEqual(fetch.call_count, 1)
+
+    def test_chat_trigger_reuses_tick_title(self):
+        controller = _make_controller()
+        controller._chat_timer_sec = 999
+        controller._emotion_timer_sec = 0.0
+        with patch.object(controller, "_has_significant_delta", return_value=True):
+            with patch.object(controller, "_should_fire_autonomous", return_value=True):
+                with patch(
+                    "src.autonomy.behavior_controller.get_active_window_title",
+                    return_value="main.py - Visual Studio Code",
+                ) as fetch:
+                    controller.tick(1.0)
+        self.assertEqual(fetch.call_count, 1)
+
+
+class TestContextSignatureCooldown(unittest.TestCase):
+    """Audit #19: signature (incl. UIA foreground read) recomputes at
+    most every 30s."""
+
+    def test_signature_cached_within_cooldown(self):
+        controller = _make_controller()
+        with patch(
+            "src.autonomy.behavior_controller.ScreenReader.get_foreground_text",
+            return_value="screen text",
+        ) as read:
+            first = controller._get_context_signature("Win A")
+            second = controller._get_context_signature("Win A")
+            self.assertEqual(first, second)
+            self.assertEqual(read.call_count, 1)
+            controller._context_signature_at -= 31.0
+            controller._get_context_signature("Win A")
+            self.assertEqual(read.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

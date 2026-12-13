@@ -410,6 +410,12 @@ class TestReadFileCacheStatKey:
         )
         return ms
 
+    def _thread(self):
+        t = Mock(spec=MCPServerThread)
+        t._config = {"allow_memory_read": True}
+        t._features = {}
+        return t
+
     def _text(self, result):
         return result["content"][0]["text"]
 
@@ -417,18 +423,18 @@ class TestReadFileCacheStatKey:
         self._setup(tmp_path, monkeypatch)
         p = tmp_path / "note.txt"
         p.write_text("old content\n", encoding="utf-8")
-        first = self._text(_handle_read_file(None, "note.txt", None, None))
+        first = self._text(_handle_read_file(self._thread(), "note.txt", None, None))
         assert "old content" in first
         p.write_text("new longer content here\n", encoding="utf-8")  # different size
-        second = self._text(_handle_read_file(None, "note.txt", None, None))
+        second = self._text(_handle_read_file(self._thread(), "note.txt", None, None))
         assert "new longer content here" in second
         assert "old content" not in second
 
     def test_read_file_cache_unchanged_file_same_content(self, tmp_path, monkeypatch):
         ms = self._setup(tmp_path, monkeypatch)
         (tmp_path / "note.txt").write_text("same\n", encoding="utf-8")
-        first = self._text(_handle_read_file(None, "note.txt", None, None))
-        second = self._text(_handle_read_file(None, "note.txt", None, None))
+        first = self._text(_handle_read_file(self._thread(), "note.txt", None, None))
+        second = self._text(_handle_read_file(self._thread(), "note.txt", None, None))
         assert first == second
         assert "same" in second
         assert len(ms._FILE_CACHE) == 1
@@ -437,16 +443,16 @@ class TestReadFileCacheStatKey:
         ms = self._setup(tmp_path, monkeypatch)
         (tmp_path / "note.txt").write_text("same\n", encoding="utf-8")
         (tmp_path / "sub").mkdir()
-        first = self._text(_handle_read_file(None, "note.txt", None, None))
-        second = self._text(_handle_read_file(None, "sub/../note.txt", None, None))
+        first = self._text(_handle_read_file(self._thread(), "note.txt", None, None))
+        second = self._text(_handle_read_file(self._thread(), "sub/../note.txt", None, None))
         assert "same" in first and "same" in second
         assert len(ms._FILE_CACHE) == 1
 
     def test_read_file_cache_respects_line_range(self, tmp_path, monkeypatch):
         ms = self._setup(tmp_path, monkeypatch)
         (tmp_path / "note.txt").write_text("line one\nline two\n", encoding="utf-8")
-        first = self._text(_handle_read_file(None, "note.txt", 1, 1))
-        second = self._text(_handle_read_file(None, "note.txt", 2, 2))
+        first = self._text(_handle_read_file(self._thread(), "note.txt", 1, 1))
+        second = self._text(_handle_read_file(self._thread(), "note.txt", 2, 2))
         assert "line one" in first and "line two" not in first
         assert "line two" in second and "line one" not in second
         assert len(ms._FILE_CACHE) == 2
@@ -454,6 +460,134 @@ class TestReadFileCacheStatKey:
     def test_read_file_end_line_capped_at_500(self, tmp_path, monkeypatch):
         self._setup(tmp_path, monkeypatch)
         (tmp_path / "big.txt").write_text("".join(f"line {i}\n" for i in range(900)), encoding="utf-8")
-        text = self._text(_handle_read_file(None, "big.txt", 1, 99999))
+        text = self._text(_handle_read_file(self._thread(), "big.txt", 1, 99999))
         assert text.count("\n") <= 502
         assert "line 899" not in text
+
+
+class TestMemoryReadConsentAndDenyList:
+    """Audit #7: memory reads consent-gated; sensitive files denied by name."""
+
+    def _thread(self, consent):
+        t = Mock(spec=MCPServerThread)
+        t._config = consent
+        t._features = {}
+        t._memory = Mock()
+        t._memory.get_all.return_value = {"fav_color": "blue"}
+        t._diary_store = Mock()
+        t._history = Mock()
+        return t
+
+    def _text(self, result):
+        return result["content"][0]["text"]
+
+    def test_consent_map_gates_memory_read_tools(self):
+        for tool in ("get_memory", "query_memory", "get_diary", "read_file"):
+            assert CONSENT_TOOL_MAP[tool] == "allow_memory_read", tool
+
+    def test_template_defaults_allow_memory_read_false(self):
+        template = json.loads(Path("assets/daemon_config_template.json").read_text(encoding="utf-8"))
+        assert template["consent"]["allow_memory_read"] is False
+
+    def test_get_memory_blocked_without_consent(self):
+        result = _handle_get_memory(self._thread({}))
+        assert "blocked" in self._text(result)
+        assert "blue" not in self._text(result)
+
+    def test_get_memory_blocked_when_consent_false(self):
+        result = _handle_get_memory(self._thread({"allow_memory_read": False}))
+        assert "blocked" in self._text(result)
+
+    def test_get_memory_works_with_consent(self):
+        result = _handle_get_memory(self._thread({"allow_memory_read": True}))
+        assert "blue" in self._text(result)
+
+    def test_query_memory_and_get_diary_blocked_without_consent(self):
+        t = self._thread({})
+        assert "blocked" in self._text(_handle_query_memory(t, "memory", None, 10))
+        assert "blocked" in self._text(_handle_get_diary(t, 5))
+
+    def test_read_file_denies_config_even_with_consent(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            "src.mcp_server._validate_mcp_path",
+            lambda rel, root=None: os.path.normpath(os.path.join(str(tmp_path), rel)),
+        )
+        (tmp_path / "daemon_config.json").write_text('{"secret": "nope"}', encoding="utf-8")
+        (tmp_path / "daemon_brain_kenny.json").write_text('{"facts": {}}', encoding="utf-8")
+        t = self._thread({"allow_memory_read": True})
+        for path in ("daemon_config.json", "data/daemon_config.json", "daemon_brain_kenny.json"):
+            text = self._text(_handle_read_file(t, path, None, None))
+            assert "denied" in text.lower() or "blocked" in text.lower(), path
+            assert "nope" not in text
+
+    def test_read_file_blocked_without_consent(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            "src.mcp_server._validate_mcp_path",
+            lambda rel, root=None: os.path.normpath(os.path.join(str(tmp_path), rel)),
+        )
+        (tmp_path / "note.txt").write_text("hi\n", encoding="utf-8")
+        text = self._text(_handle_read_file(self._thread({}), "note.txt", None, None))
+        assert "blocked" in text
+
+    def test_query_memory_negative_limit_returns_empty(self):
+        t = self._thread({"allow_memory_read": True})
+        t._memory.get_all.return_value = {"a": "1", "b": "2", "c": "3"}
+        result = _handle_query_memory(t, "memory", None, -1)
+        assert json.loads(self._text(result)) == []
+        result = _handle_query_memory(t, "memory", None, 0)
+        assert json.loads(self._text(result)) == []
+
+    def test_get_memory_output_capped(self):
+        t = self._thread({"allow_memory_read": True})
+        t._memory.get_all.return_value = {"big": "x" * 20000}
+        text = self._text(_handle_get_memory(t))
+        assert len(text) <= 8020
+        assert "truncated" in text
+
+    def test_git_diff_calls_pass_timeout(self):
+        t = self._thread({"allow_memory_read": True})
+        with patch("subprocess.check_output", side_effect=["", "", "lastdiff"]) as co:
+            result = _handle_get_recent_git_diff(t)
+        assert co.call_count == 3
+        assert all(c.kwargs.get("timeout") == 10 for c in co.call_args_list)
+        assert "lastdiff" in self._text(result)
+
+    def _symlink_denied(self, tmp_path):
+        target = tmp_path / "daemon_config.json"
+        target.write_text('{"secret": "nope"}', encoding="utf-8")
+        link = tmp_path / "notes.txt"
+        try:
+            os.symlink(target, link)
+        except OSError:
+            pytest.skip("symlink creation not permitted on this Windows setup")
+        monkey = lambda rel, root=None: os.path.normpath(os.path.join(str(tmp_path), rel))
+        return monkey
+
+    def test_read_file_denies_symlink_to_denied_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("src.mcp_server._validate_mcp_path", self._symlink_denied(tmp_path))
+        t = self._thread({"allow_memory_read": True})
+        text = self._text(_handle_read_file(t, "notes.txt", None, None))
+        assert "denied" in text.lower()
+        assert "nope" not in text
+
+    def test_list_directory_omits_symlink_to_denied_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("src.mcp_server._validate_mcp_path", self._symlink_denied(tmp_path))
+        (tmp_path / "keep.txt").write_text("hi", encoding="utf-8")
+        result = _handle_list_directory(self._thread({"allow_memory_read": True}), ".")
+        names = [e["name"] for e in json.loads(self._text(result))]
+        assert "keep.txt" in names
+        assert "notes.txt" not in names
+
+    def test_list_directory_omits_denied_names(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            "src.mcp_server._validate_mcp_path",
+            lambda rel, root=None: os.path.normpath(os.path.join(str(tmp_path), rel)),
+        )
+        (tmp_path / "daemon_config.json").write_text("{}", encoding="utf-8")
+        (tmp_path / "daemon_brain_kenny.json").write_text("{}", encoding="utf-8")
+        (tmp_path / "keep.txt").write_text("hi", encoding="utf-8")
+        result = _handle_list_directory(self._thread({}), ".")
+        names = [e["name"] for e in json.loads(self._text(result))]
+        assert "keep.txt" in names
+        assert "daemon_config.json" not in names
+        assert "daemon_brain_kenny.json" not in names

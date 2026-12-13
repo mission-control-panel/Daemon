@@ -18,10 +18,10 @@ except ImportError:
 _uia_local = threading.local()
 _last_screen_hash: str | None = None
 
-# UIA text cache for overlay caching
-_cached_uia_text: str | None = None
-_cached_uia_timestamp: float | None = None
-_cached_uia_key: tuple | None = None
+# UIA text cache for overlay caching: one (text, timestamp, key)
+# tuple assigned atomically, so cross-thread readers never observe
+# text/timestamp/key from different stores.
+_uia_cache: tuple[str, float, tuple] | None = None
 _CACHE_TTL_SECONDS = 5.0
 
 
@@ -280,11 +280,9 @@ def prefetch_uia() -> None:
     This will fetch text from UI or fallback methods and store it in the module-level
     cache for subsequent calls within the TTL window.
     """
-    global _cached_uia_text, _cached_uia_timestamp, _cached_uia_key
+    global _uia_cache
     if not sys.platform.startswith("win"):
-        _cached_uia_text = None
-        _cached_uia_timestamp = None
-        _cached_uia_key = None
+        _uia_cache = None
         return
 
     raw_text = get_text_via_uia()
@@ -294,13 +292,9 @@ def prefetch_uia() -> None:
     if not raw_text:
         # Never cache "": a transient UIA failure must not mask the
         # WM_GETTEXT fallback for the whole TTL.
-        _cached_uia_text = None
-        _cached_uia_timestamp = None
-        _cached_uia_key = None
+        _uia_cache = None
         return
-    _cached_uia_text = raw_text[:2000]
-    _cached_uia_timestamp = time.time()
-    _cached_uia_key = _foreground_key()
+    _uia_cache = (raw_text[:2000], time.time(), _foreground_key())
 
 
 def get_cached_uia() -> str | None:
@@ -309,24 +303,22 @@ def get_cached_uia() -> str | None:
     Returns the cached text if it was stored within the last 5 seconds.
     If the cache is expired or empty, returns None.
     """
-    global _cached_uia_text, _cached_uia_timestamp, _cached_uia_key
-    if _cached_uia_text is not None and _cached_uia_timestamp is not None:
+    global _uia_cache
+    cache = _uia_cache
+    if cache is not None:
+        text, timestamp, key = cache
         now = time.time()
-        if now - _cached_uia_timestamp <= _CACHE_TTL_SECONDS and _cached_uia_key == _foreground_key():
-            return _cached_uia_text
+        if now - timestamp <= _CACHE_TTL_SECONDS and key == _foreground_key():
+            return text
         # Expired or foreground window changed, reset cache
-        _cached_uia_text = None
-        _cached_uia_timestamp = None
-        _cached_uia_key = None
+        _uia_cache = None
     return None
 
 
 def clear_uia_cache() -> None:
     """Clear the UIA cache (internal)."""
-    global _cached_uia_text, _cached_uia_timestamp, _cached_uia_key
-    _cached_uia_text = None
-    _cached_uia_timestamp = None
-    _cached_uia_key = None
+    global _uia_cache
+    _uia_cache = None
 
 
 class ScreenReader:

@@ -123,6 +123,33 @@ def test_cache_returned_via_get_foreground_text_delta():
             assert result == "Cached Delta"
 
 
+def test_mcp_screen_context_bypasses_delta_hash():
+    """Audit smaller: behavior-tick delta reads must not make the MCP
+    get_screen_context tool return '[Screen unchanged]'."""
+    from types import SimpleNamespace
+
+    from src.mcp_server import _handle_get_screen_context
+    from src.system.screen_reader import (
+        get_foreground_text_delta,
+        clear_screen_cache,
+        clear_uia_cache,
+    )
+
+    clear_uia_cache()
+    clear_screen_cache()
+    thread = SimpleNamespace(
+        _config={"allow_window_management": True}, _features={}
+    )
+    with patch("src.system.screen_reader.get_cached_uia", return_value="hello screen"):
+        with patch("src.system.screen_reader.get_browser_url_via_uia", return_value=""):
+            assert get_foreground_text_delta() == "hello screen"
+            assert get_foreground_text_delta() == "[Screen unchanged]"
+            result = _handle_get_screen_context(thread)
+    text = result["content"][0]["text"]
+    assert "hello screen" in text
+    assert "[Screen unchanged]" not in text
+
+
 def test_cache_expires_then_refetches():
     """Test that after cache expires, fresh text is retrieved."""
     from src.system.screen_reader import (

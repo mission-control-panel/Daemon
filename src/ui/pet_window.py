@@ -28,7 +28,7 @@ from src.constants import (
     SILENCE_THRESHOLD, ENGAGED_THRESHOLD, BASE_INTERVAL_SEC,
     MAX_BACKOFF_SEC, BACKOFF_MULTIPLIER,
     BUBBLE_QUEUE_MAX_SIZE, BUBBLE_MAX_CHARS,
-    SQUASH_STRETCH_DURATION_MS, PERIMETER_FALL_CHANCE,
+    PERIMETER_FALL_CHANCE,
     RISKY_KEYWORDS,
     APM_PANIC_THRESHOLD_LOW, APM_PANIC_THRESHOLD_HIGH, APM_PANIC_COOLDOWN_SEC,
     BUBBLE_MS_PER_CHAR, BUBBLE_MIN_DURATION_MS, BUBBLE_MAX_DURATION_MS,
@@ -73,6 +73,27 @@ from src.events import get_event_bus, EventType, Event
 from src.autonomy import AutonomousResponseManager, BehaviorController
 
 logger = logging.getLogger(__name__)
+
+
+def union_rect(rects) -> QRect:
+    """Bounding union of QRects or (x, y, w, h) tuples; empty QRect if none.
+
+    Pure (no QApplication state) so multi-monitor layouts — including a
+    monitor left of the primary at negative global x — unit-test headlessly.
+    """
+    out = QRect()
+    for r in rects:
+        q = r if isinstance(r, QRect) else QRect(*r)
+        out = q if out.isEmpty() else out.united(q)
+    return out
+
+
+def _union_of_screens(available: bool = True) -> QRect:
+    rects = [
+        s.availableGeometry() if available else s.geometry()
+        for s in QApplication.screens()
+    ]
+    return union_rect(rects)
 
 
 def _app_icon() -> QIcon:
@@ -120,9 +141,8 @@ class PetWindow(QWidget):
         self._window_rect_cache_tick = 0
         self._WINDOW_RECT_CACHE_TICKS = 10
 
-        self._screen_rect = QApplication.primaryScreen().availableGeometry()
-        QApplication.primaryScreen().geometryChanged.connect(self._on_screen_geometry_changed)
-        QApplication.primaryScreen().availableGeometryChanged.connect(self._on_screen_geometry_changed)
+        self._refresh_screen_rect()
+        self._connect_screen_signals()
 
         from src.config import load_config, session_get, DEFAULT_SERVER_URL
         self._config = load_config(validate=False)
@@ -160,13 +180,6 @@ class PetWindow(QWidget):
         self._pet_y = self._ground_y
 
         self._fall_velocity = 0.0
-        self._land_time: float = 0.0
-        self._takeoff_time: float = 0.0
-        self._title_land_time: float = 0.0
-        # Pre-calculated elapsed times for paintEvent (to avoid computation during rendering)
-        self._takeoff_elapsed_ms: float = 0.0
-        self._title_land_elapsed_ms: float = 0.0
-        self._prepare_jump_elapsed_ms: float = 0.0
         self._last_window_rect = None
         self._drag_offset = QPoint(0, 0)
         self._drag_velocity_x = 0.0
@@ -233,7 +246,8 @@ class PetWindow(QWidget):
         self._apm_worker.hotkey_triggered.connect(self._on_global_hotkey)
         self._apm_worker.start()
 
-        self._typing_buffer = TypingBuffer()
+        from src.system.active_window import get_foreground_hwnd
+        self._typing_buffer = TypingBuffer(foreground_hwnd_provider=get_foreground_hwnd)
         self._typing_buffer.start()
 
         self._lsp_debounce_timer = QTimer(self)
@@ -410,8 +424,7 @@ class PetWindow(QWidget):
         self._brain_disconnected = False
         self._refill_in_progress = False
         self._health_timer = QTimer(self)
-        self._health_timer.setSingleShot(True)
-        self._health_timer.setInterval(3000)
+        self._health_timer.setInterval(10_000)
         self._health_timer.timeout.connect(self._on_health_check)
         self._health_timer.start()
 
@@ -422,6 +435,7 @@ class PetWindow(QWidget):
         # Monotonic time tracking for drift-free timers
         self._last_tick_time = time.monotonic()
         self._last_master_tick_time = time.monotonic()
+        self._tick_log_state: dict = {}
 
         self._input_field = QLineEdit(self)
         self._input_field.setFixedSize(INPUT_WIDTH, INPUT_HEIGHT)
@@ -485,9 +499,12 @@ class PetWindow(QWidget):
             Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        # Set window to cover the entire screen so the pet can move anywhere
-        screen = QApplication.primaryScreen().geometry()
-        self.setGeometry(screen)
+        # Cover the union of all screens so the pet can roam every monitor.
+        union = _union_of_screens(available=False)
+        if union.isEmpty():
+            union = QApplication.primaryScreen().geometry()
+        self._union_origin = union.topLeft()
+        self.setGeometry(union)
         self.show()
 
     def showEvent(self, event) -> None:
@@ -497,7 +514,7 @@ class PetWindow(QWidget):
             self._click_through = ClickThroughManager(hwnd, self._get_click_geometry)
 
     def _get_click_geometry(self) -> QRect:
-        rect = QRect(int(self._pet_x), int(self._pet_y), int(PET_WIDTH * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)), int(PET_HEIGHT * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)))
+        rect = self._pet_rect()
         top_left = self.mapToGlobal(rect.topLeft())
         bottom_right = self.mapToGlobal(rect.bottomRight())
         rect = QRect(top_left, bottom_right)
@@ -512,12 +529,68 @@ class PetWindow(QWidget):
             rect = rect.united(QRect(input_tl, input_br))
         return rect
 
-    def _on_screen_geometry_changed(self, *_) -> None:
-        self._screen_rect = QApplication.primaryScreen().availableGeometry()
+    def _local_screen_rect(self) -> QRect:
+        """Union available rect in LOCAL window coords (origin at window top-left)."""
+        sr = getattr(self, "_screen_rect", None)
+        if sr is not None:
+            return sr
+        return QRect(0, 0, self.width(), self.height())
+
+    def _connect_screen_signals(self) -> None:
+        # Qt6 exposes screenAdded/screenRemoved/primaryScreenChanged on
+        # QApplication (no screensChanged); per-screen geometry signals
+        # cover resolution/taskbar changes on a stable monitor set.
+        if getattr(self, "_screen_signals_connected", False):
+            return
+        self._screen_signals_connected = True
+        app = QApplication.instance()
+        if app is not None:
+            app.screenAdded.connect(self._on_screen_geometry_changed)
+            app.screenRemoved.connect(self._on_screen_geometry_changed)
+            app.primaryScreenChanged.connect(self._on_screen_geometry_changed)
+        for s in QApplication.screens():
+            s.geometryChanged.connect(self._on_screen_geometry_changed)
+            s.availableGeometryChanged.connect(self._on_screen_geometry_changed)
+
+    def _refresh_screen_rect(self) -> None:
+        """Recompute union geometry; resize window; keep pet's global spot.
+
+        _screen_rect stays LOCAL (0,0,w,h) because _pet_x/_pet_y are local:
+        the old primary-only rect only worked because the primary sat at
+        global (0,0). Per-screen DPR mismatch (mixed-DPI monitors) is an
+        accepted v1 limitation — _scale still follows the primary screen.
+        """
+        geom = _union_of_screens(available=False)
+        avail = _union_of_screens(available=True)
+        if geom.isEmpty() or avail.isEmpty():
+            return
+        old_origin = getattr(self, "_union_origin", geom.topLeft())
+        if self.geometry() != geom:
+            self.setGeometry(geom)
+        self._union_origin = geom.topLeft()
+        self._screen_rect = QRect(0, 0, avail.width(), avail.height())
+        if hasattr(self, "_pet_x"):
+            # Window origin moved: shift local pet pos so global pos is stable.
+            self._pet_x += old_origin.x() - geom.left()
+            self._pet_y += old_origin.y() - geom.top()
+            sr = self._screen_rect
+            dx, dy = self._pet_rect_dx, self._pet_rect_dy
+            self._pet_x = max(sr.left() - dx, min(self._pet_x, sr.right() - dx - self._pet_width + 1))
+            self._pet_y = max(sr.top() - dy, min(self._pet_y, sr.bottom() - dy - self._pet_height + 1))
+
+    def _on_screen_geometry_changed(self, *args) -> None:
+        for a in args:  # newly added screen: hook its geometry signals too
+            if hasattr(a, "geometryChanged"):
+                a.geometryChanged.connect(self._on_screen_geometry_changed)
+                a.availableGeometryChanged.connect(self._on_screen_geometry_changed)
+        self._refresh_screen_rect()
 
     def _compute_ground_y(self) -> int:
         screen = self._screen_rect
-        return screen.bottom() - PET_HEIGHT - GROUND_PADDING_PX
+        # _pet_y where the SCALED rect's bottom sits GROUND_PADDING_PX above
+        # the screen bottom (painter scales about the pet center).
+        return (screen.bottom() - GROUND_PADDING_PX
+                - self._pet_rect_dy - self._pet_height + 1)
 
     def _get_logical_window_rect(self):
         try:
@@ -525,7 +598,14 @@ class PetWindow(QWidget):
             r = get_window_rect(int(self.winId()))
             if r:
                 s = self._scale if hasattr(self, '_scale') and self._scale > 0 else 1.0
-                return (int(r[0]/s), int(r[1]/s), int(r[2]/s), int(r[3]/s))
+                # _pet_x/_pet_y are LOCAL (union-origin-relative): convert the
+                # global logical rect into that space, or every perch/fall
+                # comparison breaks when the union origin isn't (0, 0).
+                origin = getattr(self, "_union_origin", None)
+                ox = origin.x() if origin is not None else self.geometry().left()
+                oy = origin.y() if origin is not None else self.geometry().top()
+                return (int(r[0]/s) - ox, int(r[1]/s) - oy,
+                        int(r[2]/s) - ox, int(r[3]/s) - oy)
         except Exception:
             pass
         return None
@@ -541,7 +621,7 @@ class PetWindow(QWidget):
             pet_center_x = self._pet_x + PET_WIDTH // 2
             # Ensure window is valid and not maximized at negative coords
             if 0 < top <= base_ground and left <= pet_center_x <= right:
-                self._ground_y = top - PET_HEIGHT
+                self._ground_y = top - self._pet_rect_dy - self._pet_height
 
         if self._pet_y > base_ground:
             self._pet_y = base_ground
@@ -652,7 +732,47 @@ class PetWindow(QWidget):
                 self._screen_time_tick = 0
         except Exception as e:
             # Log and continue: re-raising here crash-loops every tick.
-            logger.critical("CRASH in _master_tick: %s", e, exc_info=True)
+            self._log_tick_exception("CRASH in _master_tick", e)
+
+    def _log_tick_exception(self, where: str, exc: BaseException) -> None:
+        """Log a tick crash at most once per second per (where, type, message)."""
+        sig = (where, type(exc).__name__, str(exc))
+        now = time.monotonic()
+        state = self.__dict__.setdefault("_tick_log_state", {})
+        last = state.get(sig)
+        if last is not None and now - last < 1.0:
+            return
+        if len(state) > 64:
+            state.clear()
+        state[sig] = now
+        logger.critical("%s: %s", where, exc, exc_info=True)
+
+    def _schedule_tick_repaint(self, prev_rect, prev_bubble_rect, prev_state) -> None:
+        # Particles drift outside the pet/bubble rects: partial repaint would
+        # leave trails, so fall back to a full update while any are alive.
+        if getattr(self._animator, "has_live_particles", False):
+            self.update()
+            return
+        curr_rect = self._pet_rect()
+        bubble_rect = getattr(self, "_bubble_rect", QRect())
+        bubble_text = getattr(self, "_bubble_text", "")
+        if (prev_state == PetState.SLEEP
+                and self._fsm.current_state == PetState.SLEEP
+                and not bubble_text
+                and prev_bubble_rect.isEmpty() and bubble_rect.isEmpty()
+                and curr_rect == prev_rect):
+            return  # asleep, stationary, nothing said: skip the 30fps repaint
+        if bubble_text and bubble_rect.isEmpty():
+            self.update()  # new bubble not yet measured by the painter
+            return
+        rect = prev_rect.united(curr_rect)
+        for b in (prev_bubble_rect, bubble_rect):
+            if not b.isEmpty():
+                rect = rect.united(b)
+        # Margin covers Zzz/dots/particles/aura/tail drawn outside those rects;
+        # aura radii scale with the pet, so tie the margin to pet height.
+        margin = max(48, int(getattr(self, "_pet_height", 48)))
+        self.update(rect.adjusted(-margin, -margin, margin, margin))
 
     def _update_screen_time(self) -> None:
         today = datetime.now().strftime("%Y-%m-%d")
@@ -904,6 +1024,11 @@ class PetWindow(QWidget):
             is_autonomous=True,
         )
         self._summary_worker.response_ready.connect(self._on_summary_ready)
+        if on_complete is not None and hasattr(self._summary_worker, "error_occurred"):
+            # A failed summary must still finish quit now, not after the
+            # 15s failsafe. _finalize_quit is double-call-guarded.
+            self._summary_worker.error_occurred.connect(
+                lambda *_a, cb=on_complete: cb())
         self._summary_worker.start()
 
     def _on_summary_ready(self, items: list[dict]) -> None:
@@ -1032,9 +1157,9 @@ class PetWindow(QWidget):
 
     def _compute_input_field_x(self) -> int:
         from src.constants import PET_WIDTH, INPUT_WIDTH
-        screen_w = self.screen().availableGeometry().width()
+        sr = self._local_screen_rect()
         raw_x = int(self._pet_x) + PET_WIDTH // 2 - INPUT_WIDTH // 2
-        return max(0, min(raw_x, screen_w - INPUT_WIDTH))
+        return max(sr.left(), min(raw_x, sr.left() + sr.width() - INPUT_WIDTH))
 
     def _on_coding_scan(self, event) -> None:
         if not self._mode_manager.is_coding_mode():
@@ -1268,6 +1393,7 @@ class PetWindow(QWidget):
             from PyQt6.QtCore import QMetaObject, Qt, Q_ARG
 
             upd = check_for_update()
+            self._pending_update_digest = upd.get("digest") if upd else None
             if upd:
                 QMetaObject.invokeMethod(
                     self, "_show_update_found", Qt.ConnectionType.QueuedConnection,
@@ -1306,7 +1432,7 @@ class PetWindow(QWidget):
 
         dest = Path(tempfile.gettempdir()) / "Daemon-update" / Path(url.split("?")[0]).name
         try:
-            download_update(url, dest)
+            download_update(url, dest, digest=getattr(self, "_pending_update_digest", None))
         except Exception as exc:
             logger.warning("Update download failed: %s", type(exc).__name__)
             QMetaObject.invokeMethod(
@@ -1515,6 +1641,9 @@ class PetWindow(QWidget):
         if self.__dict__.get('_force_quit', False):
             return
         try:
+            prev_rect = self._pet_rect()
+            prev_bubble_rect = QRect(getattr(self, "_bubble_rect", QRect()))
+            prev_state = self._fsm.current_state
             self._window_rect_cache_tick += 1
             if self._window_rect_cache_tick >= self._WINDOW_RECT_CACHE_TICKS:
                 self._window_rect_cache_tick = 0
@@ -1537,16 +1666,17 @@ class PetWindow(QWidget):
             # Perched Check
             is_perched = False
             if current_rect:
-                if self._pet_y == self._ground_y and self._ground_y == current_rect[1] - PET_HEIGHT:
+                if self._pet_y == self._ground_y and self._ground_y == current_rect[1] - self._pet_rect_dy - self._pet_height:
                     is_perched = True
-            
+
             # Wandering Constraints
             if is_perched and current_rect and self._fsm.current_state in (PetState.IDLE, PetState.PERIMETER):
                 w_left, _, w_right, _ = current_rect
-                if self._pet_x < w_left:
-                    self._pet_x = w_left
-                elif self._pet_x > w_right - PET_WIDTH:
-                    self._pet_x = w_right - PET_WIDTH
+                dx = self._pet_rect_dx
+                if self._pet_x < w_left - dx:
+                    self._pet_x = w_left - dx
+                elif self._pet_x > w_right - dx - self._pet_width:
+                    self._pet_x = w_right - dx - self._pet_width
             
             # Seeking & The Super Jump
             if current_rect and self._fsm.current_state not in (PetState.DRAGGED, PetState.FALLING):
@@ -1568,7 +1698,6 @@ class PetWindow(QWidget):
                                 import math
                                 self._fall_velocity = -math.sqrt(2 * GRAVITY_ACCELERATION * d)
                                 self._fsm.transition_to(PetState.FALLING)
-                                self._takeoff_time = time.time()
                                 self._prepare_jump_time = 0.0
                     else:
                         self._prepare_jump_time = 0.0
@@ -1638,19 +1767,9 @@ class PetWindow(QWidget):
             self._apply_action_positions()
             self._apply_physics(new_state, FSM_TICK_MS, current_rect)
             self._animator.update(FSM_TICK_MS, self._pet_x, self._pet_y)
-            # Pre-calculate elapsed times for paintEvent to avoid computation during rendering
-            ms_takeoff = (time.time() - getattr(self, '_takeoff_time', 0.0)) * 1000
-            self._takeoff_elapsed_ms = ms_takeoff if ms_takeoff <= 200 else 0.0
-            
-            ms_title_land = (time.time() - getattr(self, '_title_land_time', 0.0)) * 1000
-            self._title_land_elapsed_ms = ms_title_land if ms_title_land <= 200 else 0.0
-            
-            ms_prepare_jump = (time.time() - getattr(self, '_prepare_jump_time', 0.0)) * 1000
-            self._prepare_jump_elapsed_ms = ms_prepare_jump if 0 < ms_prepare_jump <= 150 else 0.0
-            
-            self.update()
+            self._schedule_tick_repaint(prev_rect, prev_bubble_rect, prev_state)
         except Exception as e:
-            logger.critical("CRASH in _tick: %s", e, exc_info=True)
+            self._log_tick_exception("CRASH in _tick", e)
 
     def _build_fsm_context(self) -> FSMContext:
         cursor = self._scaled_cursor_pos()
@@ -1661,9 +1780,11 @@ class PetWindow(QWidget):
             if self._wander_timer_remaining <= 0:
                 wander_due = True
                 self._wander_timer_remaining = random.randint(15000, 45000)
+                _sr = self._local_screen_rect()
+                _dx = self._pet_rect_dx
                 self._wander_target_x = random.randint(
-                    0,
-                    QApplication.primaryScreen().availableGeometry().width() - PET_WIDTH
+                    _sr.left() - _dx,
+                    max(_sr.left() - _dx, _sr.right() - _dx - self._pet_width + 1)
                 )
                 self._wander_direction = 1 if self._wander_target_x > self._pet_x else -1
 
@@ -1688,9 +1809,10 @@ class PetWindow(QWidget):
         if triggered_action == "hyper":
             self._hyper_cooldown = 0.0  # reset so HYPER doesn't exit immediately
 
+        pet_rect = self._pet_rect()
         return FSMContext(
             cursor_pos=cursor,
-            pet_rect=(self._pet_x, self._pet_y, int(PET_WIDTH * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)), int(PET_HEIGHT * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0))),
+            pet_rect=(pet_rect.x(), pet_rect.y(), pet_rect.width(), pet_rect.height()),
             apm=self._current_apm,
             is_dragged=self._fsm.current_state == PetState.DRAGGED,
             is_falling=self._fsm.current_state == PetState.FALLING and (self._pet_y < self._ground_y or getattr(self, '_fall_velocity', 0.0) != 0.0),
@@ -1702,15 +1824,33 @@ class PetWindow(QWidget):
             hyper_sustained_seconds=self._hyper_sustained,
             hyper_cooldown_seconds=self._hyper_cooldown,
             state_elapsed_ms=self._state_elapsed_ms,
+            forced_sleep=self._forced_sleep,
         )
 
     @property
     def _pet_width(self) -> int:
-        return int(PET_WIDTH * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0))
+        return int(PET_WIDTH * getattr(self, '_pet_scale', 1.0))
 
     @property
     def _pet_height(self) -> int:
-        return int(PET_HEIGHT * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0))
+        return int(PET_HEIGHT * getattr(self, '_pet_scale', 1.0))
+
+    @property
+    def _pet_rect_dx(self) -> int:
+        # Scaled rect's left offset from _pet_x (painter scales about center).
+        return int((PET_WIDTH - self._pet_width) / 2)
+
+    @property
+    def _pet_rect_dy(self) -> int:
+        return int((PET_HEIGHT - self._pet_height) / 2)
+
+    def _pet_rect(self) -> QRect:
+        # Painter scales about the pet center, so the hit rect must too.
+        return QRect(
+            int(self._pet_x + (PET_WIDTH - self._pet_width) / 2),
+            int(self._pet_y + (PET_HEIGHT - self._pet_height) / 2),
+            self._pet_width, self._pet_height,
+        )
 
     def _scaled_cursor_pos(self) -> tuple[int, int]:
         pos = self.mapFromGlobal(self.cursor().pos())
@@ -1737,20 +1877,18 @@ class PetWindow(QWidget):
             if w_rect and self._fall_velocity >= 0:
                 w_left, w_top, w_right, w_bottom = w_rect
                 pet_center_x = self._pet_x + PET_WIDTH // 2
-                if w_left <= pet_center_x <= w_right and -5.0 <= (self._pet_y + PET_HEIGHT) - w_top <= max(5.0, self._fall_velocity + 5.0):
+                dy = self._pet_rect_dy
+                if w_left <= pet_center_x <= w_right and -5.0 <= (self._pet_y + dy + self._pet_height) - w_top <= max(5.0, self._fall_velocity + 5.0):
                     if self._fall_velocity > 10.0:
-                        self._pet_y = w_top - PET_HEIGHT
+                        self._pet_y = w_top - dy - self._pet_height
                         self._pending_bounce_velocity = -self._fall_velocity * 0.3
                         self._bounce_delay_ms = 120
                         self._fall_velocity = 0.0
-                        self._land_time = time.time()
                     else:
-                        self._pet_y = w_top - PET_HEIGHT
+                        self._pet_y = w_top - dy - self._pet_height
                         self._fall_velocity = 0.0
-                        self._ground_y = w_top - PET_HEIGHT
+                        self._ground_y = w_top - dy - self._pet_height
                         landed = True
-                        self._title_land_time = time.time()
-                        self._land_time = time.time()
 
             if not landed and self._pet_y >= self._ground_y and self._fall_velocity >= 0:
                 if self._fall_velocity > 10.0:
@@ -1758,12 +1896,10 @@ class PetWindow(QWidget):
                     self._pending_bounce_velocity = -self._fall_velocity * 0.3
                     self._bounce_delay_ms = 120
                     self._fall_velocity = 0.0
-                    self._land_time = time.time()
                 else:
                     self._pet_y = self._ground_y
                     self._fall_velocity = 0.0
                     landed = True
-                    self._land_time = time.time()
                 
             if landed:
                 self._fsm.current_state = PetState.IDLE
@@ -1776,21 +1912,25 @@ class PetWindow(QWidget):
             self._fall_velocity = 0.0
 
     def _tick_perimeter(self, speed_multiplier: float = 1.0) -> None:
-        scr = QApplication.primaryScreen().availableGeometry()
+        scr = self._local_screen_rect()
         edge = self._perimeter_edge
         facing = self._perimeter_facing
         speed = int(WANDER_SPEED_PX * self._pet_speed_multiplier * speed_multiplier)
+        # Clamp the scaled rect to the screen edges, not the unscaled anchor box.
+        ox, oy = self._pet_rect_dx, self._pet_rect_dy
+        min_x, max_x = scr.left() - ox, scr.right() - ox - self._pet_width + 1
+        min_y, max_y = scr.top() - oy, scr.bottom() - oy - self._pet_height + 1
 
         if edge == "bottom":
             dx = speed if facing == "right" else -speed
             self._pet_x += dx
-            if self._pet_x + PET_WIDTH >= scr.right():
-                self._pet_x = scr.right() - PET_WIDTH
+            if self._pet_x >= max_x:
+                self._pet_x = max_x
                 self._perimeter_edge = "right"
                 self._perimeter_facing = "up"
                 self._maybe_fall_off_edge(scr)
-            elif self._pet_x <= 0:
-                self._pet_x = 0
+            elif self._pet_x <= min_x:
+                self._pet_x = min_x
                 self._perimeter_edge = "left"
                 self._perimeter_facing = "up"
                 self._maybe_fall_off_edge(scr)
@@ -1798,13 +1938,13 @@ class PetWindow(QWidget):
         elif edge == "right":
             dy = -speed if facing == "up" else speed
             self._pet_y += dy
-            if self._pet_y <= 0:
-                self._pet_y = 0
+            if self._pet_y <= min_y:
+                self._pet_y = min_y
                 self._perimeter_edge = "top"
                 self._perimeter_facing = "left"
                 self._maybe_fall_off_edge(scr)
-            elif self._pet_y + PET_WIDTH >= scr.bottom():
-                self._pet_y = scr.bottom() - PET_WIDTH
+            elif self._pet_y >= max_y:
+                self._pet_y = max_y
                 self._perimeter_edge = "bottom"
                 self._perimeter_facing = "left"
                 self._maybe_fall_off_edge(scr)
@@ -1812,13 +1952,13 @@ class PetWindow(QWidget):
         elif edge == "top":
             dx = speed if facing == "right" else -speed
             self._pet_x += dx
-            if self._pet_x + PET_WIDTH >= scr.right():
-                self._pet_x = scr.right() - PET_WIDTH
+            if self._pet_x >= max_x:
+                self._pet_x = max_x
                 self._perimeter_edge = "right"
                 self._perimeter_facing = "down"
                 self._maybe_fall_off_edge(scr)
-            elif self._pet_x <= 0:
-                self._pet_x = 0
+            elif self._pet_x <= min_x:
+                self._pet_x = min_x
                 self._perimeter_edge = "left"
                 self._perimeter_facing = "down"
                 self._maybe_fall_off_edge(scr)
@@ -1826,13 +1966,13 @@ class PetWindow(QWidget):
         elif edge == "left":
             dy = -speed if facing == "up" else speed
             self._pet_y += dy
-            if self._pet_y <= 0:
-                self._pet_y = 0
+            if self._pet_y <= min_y:
+                self._pet_y = min_y
                 self._perimeter_edge = "top"
                 self._perimeter_facing = "right"
                 self._maybe_fall_off_edge(scr)
-            elif self._pet_y + PET_WIDTH >= scr.bottom():
-                self._pet_y = scr.bottom() - PET_WIDTH
+            elif self._pet_y >= max_y:
+                self._pet_y = max_y
                 self._perimeter_edge = "bottom"
                 self._perimeter_facing = "right"
                 self._maybe_fall_off_edge(scr)
@@ -1847,7 +1987,7 @@ class PetWindow(QWidget):
     def mousePressEvent(self, event) -> None:
         local = event.position().toPoint()
         if event.button() == Qt.MouseButton.LeftButton:
-            pet_rect = QRect(int(self._pet_x), int(self._pet_y), int(PET_WIDTH * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)), int(PET_HEIGHT * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)))
+            pet_rect = self._pet_rect()
             if pet_rect.contains(local):
                 self._clear_bubble_queue()
                 self._fsm.current_state = PetState.DRAGGED
@@ -1877,9 +2017,21 @@ class PetWindow(QWidget):
             new_pos = local - self._drag_offset
             self._pet_x = new_pos.x()
             self._pet_y = new_pos.y()
-            screen_geom = self.screen().availableGeometry()
-            self._pet_x = max(0, min(self._pet_x, screen_geom.width() - PET_WIDTH))
-            self._pet_y = max(0, min(self._pet_y, screen_geom.height() - PET_HEIGHT))
+            screen_geom = self._local_screen_rect()
+            # Clamp the scaled (painted) rect on-screen, not just _pet_x/_pet_y.
+            rect = self._pet_rect()
+            if rect.left() < screen_geom.left():
+                self._pet_x += screen_geom.left() - rect.left()
+            elif rect.right() > screen_geom.right():
+                self._pet_x -= rect.right() - screen_geom.right()
+            rect = self._pet_rect()
+            if rect.top() < screen_geom.top():
+                self._pet_y += screen_geom.top() - rect.top()
+            elif rect.bottom() > screen_geom.bottom():
+                self._pet_y -= rect.bottom() - screen_geom.bottom()
+            _dx, _dy = self._pet_rect_dx, self._pet_rect_dy
+            self._pet_x = max(screen_geom.left() - _dx, min(self._pet_x, screen_geom.right() - _dx - self._pet_width + 1))
+            self._pet_y = max(screen_geom.top() - _dy, min(self._pet_y, screen_geom.bottom() - _dy - self._pet_height + 1))
             self.update()
 
     def mouseReleaseEvent(self, event) -> None:
@@ -1892,7 +2044,7 @@ class PetWindow(QWidget):
 
     def contextMenuEvent(self, event) -> None:
         local = event.pos()
-        pet_rect = QRect(int(self._pet_x), int(self._pet_y), int(PET_WIDTH * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)), int(PET_HEIGHT * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)))
+        pet_rect = self._pet_rect()
         if pet_rect.contains(local):
             self._context_menu.exec(event.globalPos())
 
@@ -1900,16 +2052,6 @@ class PetWindow(QWidget):
         try:
             painter = QPainter(self)
             cursor = self._scaled_cursor_pos()
-            ms = (time.time() - self._land_time) * 1000
-            if ms > SQUASH_STRETCH_DURATION_MS:
-                land_elapsed_ms = 0.0
-            else:
-                land_elapsed_ms = ms
-            
-                        # Use pre-calculated elapsed times (updated in _tick) to avoid computation during rendering
-            takeoff_elapsed_ms = self._takeoff_elapsed_ms
-            title_land_elapsed_ms = self._title_land_elapsed_ms
-            prepare_jump_elapsed_ms = self._prepare_jump_elapsed_ms
 
             ctx = RenderContext(
                 state=self._fsm.current_state,
@@ -1921,19 +2063,15 @@ class PetWindow(QWidget):
                 wander_direction=self._wander_direction,
                 bubble_text=self._bubble_text,
                 drag_velocity_x=self._drag_velocity_x,
-                scale=self._scale * self._pet_scale,
+                scale=getattr(self, '_pet_scale', 1.0),
                 cursor_x=cursor[0],
                 cursor_y=cursor[1],
                 state_elapsed_ms=self._state_elapsed_ms,
-                land_elapsed_ms=land_elapsed_ms,
                 edge=self._perimeter_edge,
                 facing=self._perimeter_facing,
                 screen_rect=self._screen_rect,
                 emotion=self._animator.current_emotion,
                 animator=self._animator,
-                takeoff_elapsed_ms=takeoff_elapsed_ms,
-                title_land_elapsed_ms=title_land_elapsed_ms,
-                prepare_jump_elapsed_ms=prepare_jump_elapsed_ms,
                 action_stack=self._action_layer.get_active(),
                 ide_mode=self._ide_mode,
                 render_coding_mode=getattr(self, "_render_coding_mode", False),
@@ -1951,7 +2089,7 @@ class PetWindow(QWidget):
         if self._fsm.current_state == PetState.THINKING:
             return
         local = event.position().toPoint()
-        pet_rect = QRect(int(self._pet_x), int(self._pet_y), int(PET_WIDTH * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)), int(PET_HEIGHT * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)))
+        pet_rect = self._pet_rect()
         logger.debug("Double click coordinates: local=%s, pet_rect=%s, contains=%s", local, pet_rect, pet_rect.contains(local))
         if pet_rect.contains(local):
             self._show_input_field()
@@ -1968,8 +2106,7 @@ class PetWindow(QWidget):
     def _show_input_field(self) -> None:
         field_x = self._compute_input_field_x()
         field_y = self._pet_y - INPUT_HEIGHT - INPUT_Y_OFFSET
-        screen_geom = self.screen().availableGeometry()
-        field_y = max(0, field_y)
+        field_y = max(self._local_screen_rect().top(), field_y)
         logger.debug("Input field displayed")
         self._input_field.move(int(field_x), int(field_y))
         self._input_field.clear()
@@ -2393,6 +2530,8 @@ class PetWindow(QWidget):
         if sleeping:
             self._fsm.transition_to(PetState.SLEEP)
             self._show_bubble("Oh thank god, forced sleep mode! I-I-I can finally rest...")
+        else:
+            self._idle_seconds = 0
 
     def _on_mute_toggle(self, muted: bool) -> None:
         if self._tts:
@@ -2414,6 +2553,7 @@ class PetWindow(QWidget):
         self._history.clear()
         self._diary_store.clear()
         self._response_manager.clear()
+        self._refresh_rag_records()
         self._fsm.transition_to(PetState.IDLE)
         self._show_bubble("whoa... what... where am I? who are you?")
 
@@ -2553,7 +2693,7 @@ class PetWindow(QWidget):
         from src.constants import MCP_PORT
         import socket
         try:
-            with socket.create_connection(("127.0.0.1", MCP_PORT), timeout=2):
+            with socket.create_connection(("127.0.0.1", MCP_PORT), timeout=0.5):
                 logger.debug("MCP server health check OK")
         except (OSError, socket.timeout) as e:
             logger.warning("MCP server health check FAILED: %s", e)
@@ -3102,18 +3242,24 @@ class PetWindow(QWidget):
             d = action.duration_ms
             p = min(1.0, t / max(d, 1))
 
+            # Absolute offsets from the position when the action first sat:
+            # per-tick += used to fling the pet ~600px over one action.
+            if getattr(action, "_origin_x", None) is None:
+                action._origin_x = self._pet_x
+                action._origin_y = self._pet_y
+
             if action.name == "jump":
                 dy = -math.sin(p * math.pi) * 40
-                self._pet_y += dy
+                self._pet_y = action._origin_y + dy
 
             elif action.name == "float":
                 dy = -math.sin(t * math.pi / 1000) * 8
-                self._pet_y += dy
+                self._pet_y = action._origin_y + dy
 
             elif action.name == "dash":
                 facing = getattr(self, "_perimeter_facing", "right")
                 dx = math.sin(p * math.pi) * 60 * (1 if facing == "right" else -1)
-                self._pet_x += dx
+                self._pet_x = action._origin_x + dx
 
             elif action.name == "strut":
                 # Walk at 60% PERIMETER speed
@@ -3123,9 +3269,10 @@ class PetWindow(QWidget):
                 # At midpoint (opacity ≈ 0), reposition once
                 if t >= 350 and not action._position_applied:
                     action._position_applied = True
-                    screen = self.screen().availableGeometry()
-                    rx = random.randint(0, max(0, screen.width() - self._pet_width))
-                    ry = random.randint(0, max(0, screen.height() - self._pet_height))
+                    screen = self._local_screen_rect()
+                    _dx, _dy = self._pet_rect_dx, self._pet_rect_dy
+                    rx = random.randint(screen.left() - _dx, max(screen.left() - _dx, screen.right() - _dx - self._pet_width + 1))
+                    ry = random.randint(screen.top() - _dy, max(screen.top() - _dy, screen.bottom() - _dy - self._pet_height + 1))
                     self._pet_x = rx
                     self._pet_y = ry
 
@@ -3147,11 +3294,13 @@ class PetWindow(QWidget):
         MAX_LOG_BYTES = 50_000
         try:
             if log_path.exists() and log_path.stat().st_size > MAX_LOG_BYTES:
-                with open(log_path, "r", encoding="utf-8") as f:
-                    f.seek(MAX_LOG_BYTES // 2)
-                    f.readline()
-                    tail = f.read()
-                log_path.write_text(tail, encoding="utf-8")
+                # Binary rotation: a text-mode seek can land mid-multibyte
+                # char and raise UnicodeDecodeError, dropping the reply.
+                tail = log_path.read_bytes()[MAX_LOG_BYTES // 2:]
+                nl = tail.find(b"\n")
+                if nl != -1:
+                    tail = tail[nl + 1:]
+                log_path.write_bytes(tail)
         except OSError:
             pass
         with open(log_path, "a", encoding="utf-8") as f:

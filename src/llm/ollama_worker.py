@@ -404,16 +404,6 @@ class OllamaWorker(QThread):
         result = parse_llm_response(raw, freeform_fallback=True, normalize=True)
         return result if result is not None else []
 
-    def _normalize_item(self, item: dict) -> dict:
-        from src.llm.response_parsing import normalize_item
-        return normalize_item(item)
-
-    def _get_user_nickname(self) -> str:
-        if self.parent() and hasattr(self.parent(), "_memory"):
-            facts = self.parent()._memory.get_all()
-            return facts.get("user_nickname", "garbage meat")
-        return "garbage meat"
-
     def _filter_garbage_items(self, items: list[dict]) -> bool:
         valid = []
         for item in items:

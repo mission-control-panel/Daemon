@@ -190,8 +190,8 @@ class TestOllamaWorker:
         assert "read" in signals
 
     def test_normalize_item_variants(self):
-        worker = OllamaWorker(prompt="test", pet_id="kenny")
-        
+        from src.llm.response_parsing import normalize_item as worker_normalize
+
         # Test 1: Chat message format (list of dicts)
         item1 = {
             "dialogue": [
@@ -201,7 +201,7 @@ class TestOllamaWorker:
             "action": ["spin"],
             "type": "observation"
         }
-        res1 = worker._normalize_item(item1)
+        res1 = worker_normalize(item1)
         assert res1["dialogue"] == "how can I help?"
         assert res1["action"] == "spin"
         assert res1["type"] == "observation"
@@ -212,7 +212,7 @@ class TestOllamaWorker:
             "action": "celebrate",
             "brain_update": {"user_nickname": "new name"}
         }
-        res2 = worker._normalize_item(item2)
+        res2 = worker_normalize(item2)
         assert res2["dialogue"] == "simple response"
         assert res2["action"] == "celebrate"
         assert res2["brain_update"] == {"user_nickname": "new name"}

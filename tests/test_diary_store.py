@@ -216,6 +216,50 @@ def test_save_persists_current_entries_and_preserves_synced(tmp_path):
     assert raw["diary_synced"] == 5
 
 
+def test_add_diary_entry_caps_content_at_4000(tmp_path):
+    from src.diary_store import DiaryStore, calculate_content_hash
+    store = DiaryStore(str(tmp_path / "diary.json"))
+    assert store.add_diary_entry("x" * 5000) is True
+    entry = store.get_entries()[0]
+    assert len(entry["content"]) == 4000
+    assert entry["hash"] == calculate_content_hash(entry["content"])
+
+
+def test_add_diary_entry_still_rejects_near_duplicate(tmp_path):
+    from src.diary_store import DiaryStore
+    store = DiaryStore(str(tmp_path / "diary.json"))
+    assert store.add_diary_entry("The quick brown fox jumps over the lazy dog today.")
+    assert store.add_diary_entry("The quick brown fox jumps over the lazy dog tomorrow.") is False
+    assert store.count() == 1
+
+
+def test_dedup_computes_candidate_bigrams_once(tmp_path, monkeypatch):
+    import src.diary_store as ds
+    from src.diary_store import DiaryStore
+    store = DiaryStore(str(tmp_path / "diary.json"))
+    seeds = [
+        "alpha bravo charlie delta echo foxtrot golf",
+        "zebra xylophone quiver vendetta umbrage tango",
+        "photosynthesis chlorophyll mitochondria ribosome nucleus",
+        "quantum turbulence entropy lattice vector matrix",
+        "saxophone trombone clarinet oboe bassoon cello",
+    ]
+    for s in seeds:
+        assert store.add_diary_entry(s)
+    candidate = "completely unrelated words about baking bread at home"
+    calls = []
+    real = ds._bigram_set
+
+    def counting(text):
+        calls.append(text)
+        return real(text)
+
+    monkeypatch.setattr(ds, "_bigram_set", counting)
+    assert store.add_diary_entry(candidate)
+    cand_norm = candidate.strip().casefold()
+    assert calls.count(cand_norm) == 1
+
+
 def test_diary_store_storage_backend_interface(tmp_path):
     from src.diary_store import DiaryStore
     from src.storage_backend import StorageBackend

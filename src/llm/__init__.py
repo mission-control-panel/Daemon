@@ -1,4 +1,5 @@
 from __future__ import annotations
+import json
 import re
 from .context_manager import ContextManager
 from .opencode_worker import OpencodeWorker
@@ -11,6 +12,15 @@ from .provider_gateway import (
 )
 from .interactive_fast_path import FastPathResult, InteractiveFastPath
 from .orchestrator import LLMOrchestrator, LLMRequest
+
+def _decode_stream_value(val: str) -> str:
+    if val.endswith("\\") and not val.endswith("\\\\"):
+        val = val[:-1]
+    try:
+        return json.loads('"' + val + '"')
+    except Exception:
+        return val
+
 
 def extract_dialogue_stream(accumulated_text: str) -> str:
     """Extract dialogue text from accumulated LLM output stream."""
@@ -32,24 +42,12 @@ def extract_dialogue_stream(accumulated_text: str) -> str:
         # Search for closed dialogue inside the JSON content
         match = re.search(r"\"dialogue\"\s*:\s*\"((?:[^\"\\]|\\.)*)\"", json_content)
         if match:
-            try:
-                val = match.group(1)
-                if val.endswith("\\") and not val.endswith("\\\\"):
-                    val = val[:-1]
-                return val.encode("utf-8").decode("unicode_escape", errors="ignore")
-            except Exception:
-                return match.group(1)
+            return _decode_stream_value(match.group(1))
                 
         # Search for open dialogue inside the JSON content
         match_open = re.search(r"\"dialogue\"\s*:\s*\"((?:[^\"\\]|\\.|\\)*)$", json_content)
         if match_open:
-            try:
-                val = match_open.group(1)
-                if val.endswith("\\") and not val.endswith("\\\\"):
-                    val = val[:-1]
-                return val.encode("utf-8").decode("unicode_escape", errors="ignore")
-            except Exception:
-                return match_open.group(1)
+            return _decode_stream_value(match_open.group(1))
                 
         return ""  # We have JSON start, but dialogue key is not here yet
     # No JSON delimiters found at all. Treat as free-form text.

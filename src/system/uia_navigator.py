@@ -63,7 +63,10 @@ _CONTROL_TYPES = {
     50038: "Separator",
 }
 
-_UIA_ERRORS = (AttributeError, OSError, RuntimeError, TypeError, ValueError)
+_UIA_ERRORS = (AttributeError, OSError, RecursionError, RuntimeError, TypeError, ValueError)
+
+_MAX_NODES = 5000
+_MAX_WALK_DEPTH = 12
 
 
 def _foreground_window() -> int:
@@ -90,10 +93,14 @@ class UIANavigator:
         automation_provider: Callable[[], Any] = _get_uia_automation,
         foreground_window_provider: Callable[[], int] = _foreground_window,
         window_title_provider: Callable[[int], str] = _window_title,
+        max_nodes: int = _MAX_NODES,
+        walk_depth_cap: int = _MAX_WALK_DEPTH,
     ) -> None:
         if max_depth < 0:
             raise ValueError("max_depth must be non-negative")
         self.max_depth = max_depth
+        self._max_nodes = max(1, int(max_nodes))
+        self._walk_depth_cap = max(0, int(walk_depth_cap))
         self._automation_provider = automation_provider
         self._foreground_window_provider = foreground_window_provider
         self._window_title_provider = window_title_provider
@@ -264,25 +271,53 @@ class UIANavigator:
         truncated: list[bool],
         errors: list[str],
     ) -> dict[str, Any]:
-        info = self._element_info(element)
-        info["children"] = []
-        try:
-            child = walker.GetFirstChildElement(element)
-            if depth >= max_depth:
-                truncated[0] = truncated[0] or child is not None
-                return info
-            while child is not None:
-                info["children"].append(
-                    self._serialize_element(
-                        walker, child, depth + 1, max_depth, truncated, errors
-                    )
-                )
-                child = walker.GetNextSiblingElement(child)
-        except _UIA_ERRORS as exc:
-            errors.append(f"Partial tree at {info['name'] or info['control_type']}: {exc}")
-        return info
+        # Iterative DFS: deep Chrome/VSCode trees cannot hit recursion
+        # limits here, and node/depth budgets bound the COM-call count.
+        limit = min(max_depth, self._walk_depth_cap)
+        root_info = self._element_info(element)
+        root_info["children"] = []
+        count = 1
+        stack: list[tuple[dict[str, Any], Any, int]] = [(root_info, element, depth)]
+        while stack:
+            info, current, d = stack.pop()
+            label = info["name"] or info["control_type"]
+            try:
+                child = walker.GetFirstChildElement(current)
+            except _UIA_ERRORS as exc:
+                errors.append(f"Partial tree at {label}: {exc}")
+                continue
+            if child is None:
+                continue
+            if d >= limit:
+                truncated[0] = True
+                continue
+            siblings: list[Any] = []
+            try:
+                while child is not None:
+                    siblings.append(child)
+                    if count + len(siblings) >= self._max_nodes:
+                        truncated[0] = truncated[0] or (
+                            walker.GetNextSiblingElement(child) is not None
+                        )
+                        break
+                    child = walker.GetNextSiblingElement(child)
+            except _UIA_ERRORS as exc:
+                errors.append(f"Partial tree at {label}: {exc}")
+            infos: list[dict[str, Any]] = []
+            for sibling in siblings:
+                if count >= self._max_nodes:
+                    truncated[0] = True
+                    break
+                sinfo = self._element_info(sibling)
+                sinfo["children"] = []
+                infos.append(sinfo)
+                count += 1
+            info["children"].extend(infos)
+            for sinfo, sibling in zip(reversed(infos), reversed(siblings)):
+                stack.append((sinfo, sibling, d + 1))
+        return root_info
 
-    def _element_info(self, element: Any) -> dict[str, Any]:
+    def _element_info(self, element: Any, *, include_patterns: bool = True) -> dict[str, Any]:
         control_type_id = self._current(element, "CurrentControlType", 0)
         return {
             "automation_id": str(self._current(element, "CurrentAutomationId", "") or ""),
@@ -294,7 +329,9 @@ class UIANavigator:
                 self._current(element, "CurrentBoundingRectangle", None)
             ),
             "is_offscreen": bool(self._current(element, "CurrentIsOffscreen", False)),
-            "patterns": self._supported_patterns(element),
+            # Patterns are queried only for elements actually returned
+            # (matched/serialized), never during the search walk.
+            "patterns": self._supported_patterns(element) if include_patterns else [],
         }
 
     @staticmethod
@@ -369,12 +406,36 @@ class UIANavigator:
     def _walk_elements(
         self, walker: Any, element: Any, path: list[set[str]] | None = None
     ) -> Iterator[tuple[Any, list[set[str]]]]:
-        current_path = [*(path or []), self._element_labels(element)]
-        yield element, current_path
-        child = walker.GetFirstChildElement(element)
-        while child is not None:
-            yield from self._walk_elements(walker, child, current_path)
-            child = walker.GetNextSiblingElement(child)
+        # Iterative preorder walk bounded by the same node/depth budgets
+        # as serialization; labels only (no pattern queries per node).
+        visited = 0
+        stack: list[tuple[Any, list[set[str]]]] = [(element, list(path or []))]
+        while stack:
+            current, parent_path = stack.pop()
+            if visited >= self._max_nodes:
+                return
+            visited += 1
+            current_path = [*parent_path, self._element_labels(current)]
+            yield current, current_path
+            if len(current_path) - 1 >= self._walk_depth_cap:
+                continue
+            # Cap sibling enumeration by the remaining node budget
+            # (already-visited + already-queued + newly collected must
+            # stay within _max_nodes), mirroring _serialize_element:
+            # an unbounded sibling sweep costs a COM call per child
+            # before the visited check on them ever runs.
+            remaining = self._max_nodes - visited - len(stack)
+            if remaining <= 0:
+                continue
+            children: list[Any] = []
+            child = walker.GetFirstChildElement(current)
+            while child is not None:
+                children.append(child)
+                if len(children) >= remaining:
+                    break
+                child = walker.GetNextSiblingElement(child)
+            for child in reversed(children):
+                stack.append((child, current_path))
 
     def _matches_fields(self, element: Any, fields: dict[str, Any]) -> bool:
         field_map = {

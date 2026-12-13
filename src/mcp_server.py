@@ -13,7 +13,7 @@ try:
 except ImportError:
     IncompleteFieldDefinitionWarning = None
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer as _MCPServerSDK
 from functools import wraps
 
 from src.utils.security import get_safe_data_path
@@ -98,6 +98,18 @@ def _validate_read_extension(file_path: str) -> bool:
     _, ext = os.path.splitext(file_path)
     return ext.lower() in ALLOWED_READ_EXTENSIONS
 
+# Never serve these by name, even with allow_memory_read: live config may
+# hold secrets on source-layout installs, and the brain file (template
+# data/daemon_brain_{pet_id}.json, {pet_id} substituted at boot) holds
+# memory+history+diary. Prefix covers daemon_brain_kenny.json and the
+# literal-{pet_id} variant; diary uses that same brain path.
+_DENIED_READ_NAMES = frozenset({"daemon_config.json"})
+_DENIED_READ_PREFIXES = ("daemon_brain",)
+
+def _is_denied_read_name(file_path: str) -> bool:
+    base = os.path.basename(str(file_path).replace("\\", "/")).lower()
+    return base in _DENIED_READ_NAMES or base.startswith(_DENIED_READ_PREFIXES)
+
 # FSM actions (state machine for pet animations)
 FSM_ACTIONS = frozenset({
     "idle", "wander", "hyper", "celebrate", "devastated", "fall", "chase"
@@ -129,6 +141,10 @@ CONSENT_TOOL_MAP = {
     "vision_click_coordinate": "allow_mouse_interference",
     "set_reminder": "allow_audio_disruptions",
     "set_log_level": "allow_log_level_change",
+    "get_memory": "allow_memory_read",
+    "query_memory": "allow_memory_read",
+    "get_diary": "allow_memory_read",
+    "read_file": "allow_memory_read",
 }
 FEATURE_TOOL_MAP = {
     "change_visual_state": "pet_interaction",
@@ -144,7 +160,7 @@ FEATURE_TOOL_MAP = {
     "query_semantic_memory": "memory_sync",
 }
 class MCPServerThread(QThread):
-    """QThread wrapper for FastMCP SSE server."""
+    """QThread wrapper for MCPServer SSE server."""
     def __init__(self, memory=None, diary_store=None, history=None, config=None,
                  fsm_bridge=None, action_layer=None, features=None, rag_retriever=None,
                  activity_provider=None):
@@ -164,8 +180,8 @@ class MCPServerThread(QThread):
         logger.info("MCPServerThread initialized")
 
     def run(self):
-        """Start the FastMCP SSE server."""
-        logger.info("Starting FastMCP SSE server thread")
+        """Start the MCPServer SSE server."""
+        logger.info("Starting MCPServer SSE server thread")
         try:
             import pythoncom
             pythoncom.CoInitialize()
@@ -183,10 +199,10 @@ class MCPServerThread(QThread):
         )
         self._uvicorn_server = uvicorn.Server(config)
         try:
-            logger.info("Starting FastMCP SSE server on %s:%d", host, port)
+            logger.info("Starting MCPServer SSE server on %s:%d", host, port)
             self._uvicorn_server.run()
         except Exception as e:
-            logger.error("FastMCP SSE server error: %s", e)
+            logger.error("MCPServer SSE server error: %s", e)
             raise
         finally:
             try:
@@ -196,8 +212,8 @@ class MCPServerThread(QThread):
                 pass
 
     def stop(self):
-        """Stop the FastMCP SSE server."""
-        logger.info("Stopping FastMCP SSE server")
+        """Stop the MCPServer SSE server."""
+        logger.info("Stopping MCPServer SSE server")
         server = getattr(self, "_uvicorn_server", None)
         if server is not None:
             server.should_exit = True
@@ -222,11 +238,11 @@ def _resolve_bind() -> tuple[str, int]:
 
 
 def _create_fastmcp_app(server_thread, host: str = "127.0.0.1", port: int = 4097):
-    """Create the FastMCP app with all tools registered."""
+    """Create the MCPServer app with all tools registered."""
     with warnings.catch_warnings():
         if IncompleteFieldDefinitionWarning is not None:
             warnings.simplefilter("ignore", IncompleteFieldDefinitionWarning)
-        app = FastMCP("DaemonMCP", host=host, port=port)
+        app = _MCPServerSDK("DaemonMCP")
 
     # DNS-rebinding guard: a web page whose domain resolves to 127.0.0.1
     # would otherwise reach these tools same-origin from the browser.
@@ -296,7 +312,7 @@ def _create_fastmcp_app(server_thread, host: str = "127.0.0.1", port: int = 4097
         return JSONResponse({
             "status": "ok",
             "service": "daemon-mcp",
-            "port": 4097,
+            "port": port,
             "metrics_initialized": bool(getattr(_obs, "_metrics", None)),
         })
 
@@ -590,12 +606,18 @@ def _handle_list_directory(server_thread, relative_path: str) -> dict:
     return _list_directory(relative_path)
 def _handle_read_file(server_thread, file_path: str, start_line: int, end_line: int) -> dict:
     """Handle read_file tool call."""
+    allowed, err = _is_tool_allowed(server_thread, "read_file")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
     return _read_file(file_path, start_line, end_line)
 def _handle_search_codebase(server_thread, search_term: str) -> dict:
     """Handle search_codebase tool call."""
     return _search_codebase(server_thread, search_term)
 def _handle_get_memory(server_thread) -> dict:
     """Handle get_memory tool call."""
+    allowed, err = _is_tool_allowed(server_thread, "get_memory")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
     if server_thread._memory is None:
         text = "Memory not available (no memory store configured)"
     else:
@@ -605,10 +627,15 @@ def _handle_get_memory(server_thread) -> dict:
         else:
             lines = [f"{k}: {v}" for k, v in facts.items()]
             text = "Memory facts:\n" + "\n".join(lines)
+    if len(text) > 8000:
+        text = text[:8000] + "\n...[truncated]"
     logger.debug("MCP get_memory -> %d chars", len(text))
     return {"content": [{"type": "text", "text": text}]}
 def _handle_get_diary(server_thread, limit: int) -> dict:
     """Handle get_diary tool call."""
+    allowed, err = _is_tool_allowed(server_thread, "get_diary")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
     if server_thread._diary_store is None:
         text = "Diary not available (no diary store configured)"
     else:
@@ -711,13 +738,13 @@ def _handle_get_recent_git_diff(server_thread) -> dict:
     import subprocess
     try:
         # First try to get staged diff
-        diff = subprocess.check_output(["git", "diff", "--cached"], stderr=subprocess.STDOUT, text=True).strip()
+        diff = subprocess.check_output(["git", "diff", "--cached"], stderr=subprocess.STDOUT, text=True, timeout=10).strip()
         if not diff:
             # If empty, try un-staged diff
-            diff = subprocess.check_output(["git", "diff"], stderr=subprocess.STDOUT, text=True).strip()
+            diff = subprocess.check_output(["git", "diff"], stderr=subprocess.STDOUT, text=True, timeout=10).strip()
         if not diff:
             # If still empty, get last commit diff
-            diff = subprocess.check_output(["git", "show", "--stat", "-p", "HEAD"], stderr=subprocess.STDOUT, text=True).strip()
+            diff = subprocess.check_output(["git", "show", "--stat", "-p", "HEAD"], stderr=subprocess.STDOUT, text=True, timeout=10).strip()
         # Truncate if too long
         if len(diff) > 4000:
             diff = diff[:4000] + "\n...[truncated]"
@@ -756,9 +783,12 @@ def _handle_dismiss_reminder(server_thread, id: str) -> dict:
         return {"content": [{"type": "text", "text": f"Error: Reminder ID not found"}]}
 def _handle_query_memory(server_thread, type: str, keyword: str, limit: int) -> dict:
     """Handle query_memory tool call."""
+    allowed, err = _is_tool_allowed(server_thread, "query_memory")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
     store_type = type
     keyword = keyword.lower() if keyword else ""
-    limit = min(int(limit), 50)
+    limit = max(0, min(int(limit), 50))
 
     backend_map = {
         "memory": server_thread._memory,
@@ -809,11 +839,12 @@ def _handle_get_screen_context(server_thread) -> dict:
     if not allowed:
         return {"content": [{"type": "text", "text": err}]}
 
-    # Import here to avoid circular imports
-    from src.system.screen_reader import ScreenReader
+    # Import here to avoid circular imports. Full-text path: the
+    # delta hash belongs to the behavior tick; an MCP read must
+    # never receive "[Screen unchanged]" as its context.
+    from src.system.screen_reader import get_foreground_text_full
 
-    reader = ScreenReader()
-    text = reader.get_foreground_text()
+    text = get_foreground_text_full()
     # Extract basic context from UI Automation
     result = f"Screen context: {text[:1000]}"
     return {"content": [{"type": "text", "text": result}]}
@@ -1106,6 +1137,8 @@ def _list_directory(relative_path: str) -> dict:
     entries = []
     for entry in sorted(os.listdir(abs_path)):
         full = os.path.join(abs_path, entry)
+        if _is_denied_read_name(entry) or _is_denied_read_name(os.path.realpath(full)):
+            continue
         if os.path.isdir(full):
             entries.append({"name": entry, "type": "directory"})
         else:
@@ -1117,12 +1150,18 @@ def _list_directory(relative_path: str) -> dict:
     return {"content": [{"type": "text", "text": json.dumps(entries, indent=2)}]}
 def _read_file(file_path: str, start_line: int, end_line: int) -> dict:
     """Read a source file from the Daemon project. Limited to allowed extensions (.py, .md, .json, .ps1, .txt, .log, .yaml) and max 500 lines."""
+    if _is_denied_read_name(file_path):
+        return {"content": [{"type": "text", "text": json.dumps({"error": f"Access denied: {file_path}"})}]}
     if not _validate_read_extension(file_path):
         return {"content": [{"type": "text", "text": json.dumps({"error": f"File type not allowed: {file_path}"})}]}
     try:
         abs_path = _validate_mcp_path(file_path)
     except ValueError as e:
         return {"content": [{"type": "text", "text": json.dumps({"error": str(e)})}]}
+    # A symlink with an innocent name may point at a denied file; check the
+    # resolved target's basename too, not just the caller-supplied one.
+    if _is_denied_read_name(os.path.realpath(abs_path)):
+        return {"content": [{"type": "text", "text": json.dumps({"error": f"Access denied: {file_path}"})}]}
     if not os.path.exists(abs_path):
         return {"content": [{"type": "text", "text": json.dumps({"error": f"File not found: {file_path}. Use list_directory to find available files."})}]}
     if not os.path.isfile(abs_path):

@@ -28,28 +28,6 @@ def app(qapp):
     return qapp
 
 
-# ── PetWindow Background Worker Mocking ────────────────────────────────
-
-from unittest.mock import MagicMock
-
-@pytest.fixture
-def mock_background_workers():
-    with patch("src.ui.pet_window.TTSWorker"), \
-         patch("src.ui.pet_window.MCPServer"), \
-         patch("src.ui.pet_window.TypingBuffer") as mock_tb, \
-         patch("src.ui.pet_window.APMWorker"), \
-         patch("src.ui.pet_window.ClickThroughManager"), \
-         patch("PyQt6.QtWidgets.QSystemTrayIcon"), \
-         patch("src.ui.pet_window.OpencodeWorker"), \
-         patch("src.ui.pet_window.History") as mock_hist, \
-         patch("src.ui.pet_window.DiaryStore") as mock_diary:
-        mock_tb.return_value.get_context.return_value = ""
-        mock_hist.read_local.return_value = None
-        mock_hist.write_local.return_value = None
-        mock_diary.read.return_value = None
-        mock_diary.write.return_value = None
-        yield
-
 from src.brain_store import BrainStore
 
 @pytest.fixture(autouse=True)

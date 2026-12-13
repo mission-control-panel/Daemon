@@ -31,42 +31,75 @@ def _fuzzy_ratio(a: str, b: str) -> float:
     return len(intersection) / len(union) if union else 0.0
 
 
-def _has_fuzzy_duplicate(content: str, entries: list[dict], threshold: float = DIARY_DEDUP_SIMILARITY) -> bool:
-    norm = content.strip().casefold()
+def _first_sentence(text: str) -> str:
+    return text.strip().split('.')[0].casefold()
+
+
+def _dedup_features(entries: list[dict]) -> list[tuple[str, set[str], str, object]]:
+    """Per-entry (normalized, bigrams, first sentence, timestamp) computed
+    once per add, instead of once per dedup check per entry."""
+    prepared = []
     for entry in entries:
-        existing = (entry.get("content") or "").strip().casefold()
-        if _fuzzy_ratio(norm, existing) >= threshold:
-            return True
-    return False
+        norm = (entry.get("content") or "").strip().casefold()
+        prepared.append((
+            norm,
+            _bigram_set(norm),
+            _first_sentence(entry.get("content") or ""),
+            entry.get("timestamp", 0),
+        ))
+    return prepared
 
 
-def _has_sequence_duplicate(content: str, entries: list[dict]) -> bool:
-    """Additional dedup using difflib SequenceMatcher on first sentences."""
-    first_sentence = content.strip().split('.')[0].casefold()
-    for entry in entries:
-        existing = (entry.get("content") or "").strip().split('.')[0].casefold()
-        ratio = difflib.SequenceMatcher(None, first_sentence, existing).ratio()
-        if ratio > 0.85:
-            return True
-    return False
+def _bigram_ratio(a: str, b: str, bigrams_a: set[str], bigrams_b: set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    if not bigrams_a and not bigrams_b:
+        return 1.0
+    union = bigrams_a | bigrams_b
+    return len(bigrams_a & bigrams_b) / len(union) if union else 0.0
 
 
-def _has_cooldown_duplicate(content: str, entries: list[dict]) -> bool:
+def _fuzzy_duplicate(norm: str, bigrams: set[str], prepared, threshold: float = DIARY_DEDUP_SIMILARITY) -> bool:
+    return any(
+        _bigram_ratio(norm, existing, bigrams, existing_bigrams) >= threshold
+        for existing, existing_bigrams, _, _ in prepared
+    )
+
+
+def _sequence_duplicate(first_sentence: str, prepared) -> bool:
+    return any(
+        difflib.SequenceMatcher(None, first_sentence, existing_first).ratio() > 0.85
+        for _, _, existing_first, _ in prepared
+    )
+
+
+def _cooldown_duplicate(first_sentence: str, prepared, now: float) -> bool:
     """Reject entries with near-identical first sentence within the last 30 minutes."""
-    first_sentence = content.strip().split('.')[0].casefold()
-    now = time.time()
-    for entry in entries:
-        existing = (entry.get("content") or "").strip().split('.')[0].casefold()
-        ts = entry.get("timestamp", 0)
+    for _, _, existing_first, ts in prepared:
         if isinstance(ts, str):
             try:
                 ts = float(ts)
             except (ValueError, TypeError):
                 ts = 0
         if now - ts < DIARY_COOLDOWN_SEC:
-            if difflib.SequenceMatcher(None, first_sentence, existing).ratio() > 0.85:
+            if difflib.SequenceMatcher(None, first_sentence, existing_first).ratio() > 0.85:
                 return True
     return False
+
+
+def _has_fuzzy_duplicate(content: str, entries: list[dict], threshold: float = DIARY_DEDUP_SIMILARITY) -> bool:
+    norm = content.strip().casefold()
+    return _fuzzy_duplicate(norm, _bigram_set(norm), _dedup_features(entries), threshold)
+
+
+def _has_sequence_duplicate(content: str, entries: list[dict]) -> bool:
+    """Additional dedup using difflib SequenceMatcher on first sentences."""
+    return _sequence_duplicate(_first_sentence(content), _dedup_features(entries))
+
+
+def _has_cooldown_duplicate(content: str, entries: list[dict]) -> bool:
+    """Reject entries with near-identical first sentence within the last 30 minutes."""
+    return _cooldown_duplicate(_first_sentence(content), _dedup_features(entries), time.time())
 
 def calculate_content_hash(text: str) -> str:
     normalized = unicodedata.normalize('NFKC', text.strip()).casefold()
@@ -127,6 +160,17 @@ class DiaryStore(StorageBackend):
                 "synced": self._diary_synced,
             }
 
+    def prepare_for_flush(self) -> None:
+        """Migrate + prune in memory under brain.lock (no disk write).
+
+        Lets WriteCoalescer batch diary with Memory/History into one
+        shared BrainStore.save() instead of a second full-brain write.
+        """
+        with self._brain.lock:
+            self._diary_entries = _migrate_entries(self._diary_entries)
+            self._diary_entries = self.prune(self._diary_entries)
+            self._has_written = True
+
     def save(self) -> bool:
         # Atomic flush of the CURRENT in-memory diary (entries+synced) for
         # WriteCoalescer: migrate+prune+snapshot+save happen in a single
@@ -137,9 +181,7 @@ class DiaryStore(StorageBackend):
         # round-trip set it back to the same value). Whole-list replace
         # semantics stay in write() for its other callers.
         with self._brain.lock:
-            self._diary_entries = _migrate_entries(self._diary_entries)
-            self._diary_entries = self.prune(self._diary_entries)
-            self._has_written = True
+            self.prepare_for_flush()
             return self._brain.save()
 
     def write(self, entries: list, synced: int) -> bool:
@@ -158,20 +200,29 @@ class DiaryStore(StorageBackend):
         # Dedup checks + append are one atomic unit under the brain lock,
         # otherwise two threads can both pass dedup for the same content.
         with self._brain.lock:
+            # Mirror History's 4000-char cap: heartbeats/replies can be
+            # long, and dedup cost is O(content) per existing entry.
+            content = (content or "")[:4000]
             entry_hash = calculate_content_hash(content)
             for entry in self._diary_entries:
                 if entry.get("hash") == entry_hash:
                     return False
+            # Single preparation pass (candidate + entries computed
+            # once), then the checks in their established order under
+            # the same lock acquisition (atomic with the append).
+            prepared = _dedup_features(self._diary_entries)
+            norm = content.strip().casefold()
             # Bigram fuzzy dedup
-            if _has_fuzzy_duplicate(content, self._diary_entries):
+            if _fuzzy_duplicate(norm, _bigram_set(norm), prepared):
                 logger.debug("Diary fuzzy dedup skipped entry: '%.60s'", content)
                 return False
+            first_sentence = _first_sentence(content)
             # SequenceMatcher dedup (catches near-duplicates with different character sets)
-            if _has_sequence_duplicate(content, self._diary_entries):
+            if _sequence_duplicate(first_sentence, prepared):
                 logger.debug("Diary sequence dedup skipped entry: '%.60s'", content)
                 return False
             # Cooldown dedup (same first sentence within 30 minutes)
-            if _has_cooldown_duplicate(content, self._diary_entries):
+            if _cooldown_duplicate(first_sentence, prepared, time.time()):
                 logger.debug("Diary cooldown dedup skipped entry: '%.60s'", content)
                 return False
             entry: dict = {

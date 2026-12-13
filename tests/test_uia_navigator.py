@@ -212,6 +212,155 @@ def test_invoke_element_reports_invalid_requests(ui):
     )
 
 
+class _IndexedWalker:
+    """O(1) sibling walker (FakeWalker's list.index is O(n) per hop)."""
+
+    @staticmethod
+    def GetFirstChildElement(element):
+        return element.children[0] if element.children else None
+
+    @staticmethod
+    def GetNextSiblingElement(element):
+        if element.parent is None:
+            return None
+        siblings = element.parent.children
+        nxt = element._sibling_index + 1
+        return siblings[nxt] if nxt < len(siblings) else None
+
+
+class _IndexedAutomation(FakeAutomation):
+    @staticmethod
+    def CreateTreeWalker(condition):
+        return _IndexedWalker()
+
+
+def _indexed(element):
+    element._sibling_index = 0
+    stack = [element]
+    while stack:
+        node = stack.pop()
+        for i, child in enumerate(node.children):
+            child._sibling_index = i
+            stack.append(child)
+    return element
+
+
+def _count_nodes(node):
+    return 1 + sum(_count_nodes(c) for c in node["children"])
+
+
+def _deep_chain(depth):
+    node = FakeElement(f"leaf-{depth}", 50020)
+    _indexed(node)
+    for i in range(depth - 1, -1, -1):
+        node = FakeElement(f"node-{i}", 50020, children=[node])
+        _indexed(node)
+    return node
+
+
+def _make_nav(root, **kwargs):
+    return UIANavigator(
+        automation_provider=lambda: _IndexedAutomation(root),
+        foreground_window_provider=lambda: 42,
+        window_title_provider=lambda handle: "",
+        **kwargs,
+    )
+
+
+def test_dump_tree_deep_chain_capped_at_walk_depth():
+    root = _deep_chain(2000)
+    result = _make_nav(root).dump_tree(max_depth=2000)
+    assert result["truncated"] is True
+    assert _count_nodes(result["tree"][0]) == 13  # depths 0..12
+
+
+def test_dump_tree_wide_tree_respects_node_budget():
+    children = [FakeElement(f"c{i}", 50020) for i in range(6000)]
+    root = _indexed(FakeElement("root", 50032, children=children))
+    result = _make_nav(root).dump_tree(max_depth=1)
+    assert result["truncated"] is True
+    assert _count_nodes(result["tree"][0]) == 5000
+
+
+def test_find_element_deep_chain_terminates_at_depth_cap():
+    root = _deep_chain(2000)
+    nav = _make_nav(root)
+    assert nav.find_element(42, {"name": "leaf-2000"}) is None
+    assert nav.find_element(42, {"name": "node-5"})["name"] == "node-5"
+
+
+def test_find_element_does_not_query_patterns_for_unmatched_nodes():
+    calls = []
+
+    class CountingElement(FakeElement):
+        def GetCurrentPattern(self, pattern_id):
+            calls.append(pattern_id)
+            return super().GetCurrentPattern(pattern_id)
+
+    leaf = CountingElement("leaf", 50020)
+    root = _indexed(CountingElement("root", 50032, children=[leaf]))
+    nav = _make_nav(root)
+    assert nav.find_element(42, {"name": "missing"}) is None
+    assert calls == []
+
+
+class _CountingWalker:
+    """Indexed walker counting sibling-enumeration COM calls."""
+
+    def __init__(self):
+        self.next_sibling_calls = 0
+        self.first_child_calls = 0
+
+    def GetFirstChildElement(self, element):
+        self.first_child_calls += 1
+        return element.children[0] if element.children else None
+
+    def GetNextSiblingElement(self, element):
+        self.next_sibling_calls += 1
+        if element.parent is None:
+            return None
+        siblings = element.parent.children
+        nxt = element._sibling_index + 1
+        return siblings[nxt] if nxt < len(siblings) else None
+
+
+class _CountingAutomation(FakeAutomation):
+    def __init__(self, root):
+        super().__init__(root)
+        self.walker = _CountingWalker()
+
+    def CreateTreeWalker(self, condition):
+        return self.walker
+
+
+def _wide_nav(n_children):
+    children = [FakeElement(f"c{i}", 50020) for i in range(n_children)]
+    root = _indexed(FakeElement("root", 50032, children=children))
+    automation = _CountingAutomation(root)
+    nav = UIANavigator(
+        automation_provider=lambda: automation,
+        foreground_window_provider=lambda: 42,
+        window_title_provider=lambda handle: "",
+    )
+    return nav, automation.walker
+
+
+def test_find_element_wide_tree_sibling_enumeration_bounded_by_budget():
+    nav, walker = _wide_nav(20000)
+    assert nav.find_element(42, {"name": "missing"}) is None
+    # Budget is 5000 visited nodes; sibling enumeration must stop there
+    # instead of walking all 20000 children up front.
+    assert walker.next_sibling_calls <= nav._max_nodes
+
+
+def test_find_element_wide_tree_early_match_skips_remaining_siblings():
+    nav, walker = _wide_nav(20000)
+    found = nav.find_element(42, {"name": "c3"})
+    assert found["name"] == "c3"
+    assert walker.next_sibling_calls <= nav._max_nodes
+    assert walker.next_sibling_calls < 20000
+
+
 def test_unavailable_uia_returns_explicit_error():
     navigator = UIANavigator(
         automation_provider=lambda: None,

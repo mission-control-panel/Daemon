@@ -57,7 +57,7 @@ commands:
 
 invariants:
   - "ui -> autonomy -> {llm, system}; never reverse (tests/test_package_layout.py)"
-  - "Never instantiate PetWindow() raw in tests; use safe_pet_window / mock_background_workers"
+  - "Never instantiate PetWindow() raw in tests; use safe_pet_window"
   - "No DEFAULT_CONFIG: new config keys require data/daemon_config.json update"
   - "Emotions system-driven only; EMOTION_PROFILES in src/animator.py is source of truth"
   - "MCP intrusive tools consent-gated (CONSENT_TOOL_MAP/FEATURE_TOOL_MAP); writes sandboxed to data/"

@@ -16,12 +16,6 @@ from src.system.ffmpeg_locator import find_ffmpeg
 
 logger = logging.getLogger(__name__)
 
-try:
-    import pydub  # noqa: F401
-    _PYDUB_AVAILABLE = True
-except ImportError:
-    _PYDUB_AVAILABLE = False
-
 
 class TTSWorker(QThread):
     speaking_started = pyqtSignal()
@@ -31,7 +25,9 @@ class TTSWorker(QThread):
                  voice_id: str | None = None, pitch: float = 1.15,
                  parent=None, config: dict | None = None):
         super().__init__(parent)
-        self._queue: queue.Queue[str] = queue.Queue()
+        # Bounded: replies arrive faster than speech; stale utterances
+        # must be dropped, never queued unboundedly.
+        self._queue: queue.Queue[str] = queue.Queue(maxsize=3)
         self._shutdown = threading.Event()
         self._enabled = threading.Event()
         self._enabled.set()
@@ -92,7 +88,18 @@ class TTSWorker(QThread):
         if not stripped:
             return
         self._cancel.clear()
-        self._queue.put(stripped)
+        try:
+            self._queue.put_nowait(stripped)
+        except queue.Full:
+            # Drop the oldest queued utterance to make room.
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._queue.put_nowait(stripped)
+            except queue.Full:
+                logger.debug("TTS enqueue dropped: queue still full")
         logger.debug("TTS queued (chars=%d, queue=%d)", len(stripped), self._queue.qsize())
 
     def set_enabled(self, state: bool) -> None:
@@ -184,34 +191,14 @@ class TTSWorker(QThread):
     def _apply_pitch_filter(
         self, audio_source: str | io.BytesIO
     ) -> tuple[bytes, int, int, int] | None:
-        if not _PYDUB_AVAILABLE:
-            if isinstance(audio_source, io.BytesIO):
-                return self._decode_mp3_with_ffmpeg(audio_source)
-            return self._apply_pitch_filter_wave(audio_source)
-        try:
-            from pydub import AudioSegment
-            if isinstance(audio_source, io.BytesIO):
-                audio_source.seek(0)
-                audio = AudioSegment.from_file(audio_source, format="mp3")
-            else:
-                audio = AudioSegment.from_file(audio_source)
-            orig_rate = audio.frame_rate
-            new_rate = int(orig_rate * self._pitch)
-            shifted = audio._spawn(audio.raw_data, overrides={"frame_rate": new_rate})
-            shifted = shifted.high_pass_filter(120)
-            # Play back at the pitched rate — resetting to orig_rate here
-            # made the whole shift an identity no-op.
-            return shifted.raw_data, new_rate, shifted.channels, shifted.sample_width
-        except Exception as e:
-            logger.debug("pydub pitch shift failed: %s", e)
-            if isinstance(audio_source, str):
-                return self._apply_pitch_filter_wave(audio_source)
+        if isinstance(audio_source, io.BytesIO):
             return self._decode_mp3_with_ffmpeg(audio_source)
+        return self._apply_pitch_filter_wave(audio_source)
 
     def _decode_mp3_with_ffmpeg(
         self, audio_source: io.BytesIO
     ) -> tuple[bytes, int, int, int] | None:
-        """Decode edge-tts MP3 without pydub's removed Python 3.14 audioop module."""
+        """Decode edge-tts MP3 via ffmpeg into raw WAV frames."""
         try:
             audio_source.seek(0)
             # Fall back to bare name: keeps mocked/PATH-only environments working
@@ -234,6 +221,7 @@ class TTSWorker(QThread):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=True,
+                timeout=30,
             )
             with wave.open(io.BytesIO(completed.stdout), "rb") as wav_file:
                 orig_rate = wav_file.getframerate()

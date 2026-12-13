@@ -51,7 +51,6 @@ class OllamaManager(QObject):
             self.error_occurred.emit("ollama_not_found")
             self.status_changed.emit("error")
             return
-        self._ensure_model()
         self._spawn_serve(ollama_path)
 
     def stop(self) -> None:
@@ -121,10 +120,6 @@ class OllamaManager(QObject):
         self._retries = 0  # TODO 11: only a proven-ready serve resets the cap
         self.status_changed.emit("ready")
         self.ready.emit()
-
-    def _ensure_model(self) -> None:
-        # We no longer automatically create daemon-local or run custom modelfiles
-        pass
 
     def _warm_model(self) -> None:
         try:
@@ -240,14 +235,3 @@ class OllamaManager(QObject):
         else:
             self.error_occurred.emit("ollama_crashed")
             self.status_changed.emit("error")
-
-    def _run_ollama_command(self, args: list[str]) -> None:
-        ollama_path = self._find_ollama()
-        if not ollama_path:
-            return
-        proc = QProcess(self)
-        proc.setProgram(ollama_path)
-        proc.setArguments(args)
-        proc.setProcessChannelMode(QProcess.ProcessChannelMode.ForwardedChannels)
-        proc.start()
-        proc.waitForFinished(60000)
