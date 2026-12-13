@@ -7,6 +7,7 @@ from typing import Any
 import random
 import re
 import sys
+import tempfile
 import threading
 import time
 import warnings
@@ -225,6 +226,7 @@ class PetWindow(QWidget):
         self._context_menu.signals.observability_requested.connect(self._open_observability_url)
         self._context_menu.signals.talk_requested.connect(self._on_talk_requested)
         self._context_menu.signals.setup_wizard.connect(self._open_onboarding)
+        self._context_menu.signals.check_updates.connect(self._on_check_updates)
 
         self._apm_worker = APMWorker()
         self._apm_worker.apm_updated.connect(self._on_apm_updated)
@@ -1256,6 +1258,89 @@ class PetWindow(QWidget):
         if wizard.exec() == QDialog.DialogCode.Accepted:
             self._save_settings(wizard.get_values())
         mark_onboarding_done()
+
+    def _on_check_updates(self) -> None:
+        from src.system.auto_updater import check_for_update
+
+        self._show_bubble("Checking for updates...")
+
+        def _work() -> None:
+            from PyQt6.QtCore import QMetaObject, Qt, Q_ARG
+
+            upd = check_for_update()
+            if upd:
+                QMetaObject.invokeMethod(
+                    self, "_show_update_found", Qt.ConnectionType.QueuedConnection,
+                    Q_ARG(str, upd["version"]), Q_ARG(str, upd["url"]),
+                )
+            else:
+                QMetaObject.invokeMethod(
+                    self, "_show_no_update", Qt.ConnectionType.QueuedConnection
+                )
+
+        threading.Thread(target=_work, daemon=True).start()
+
+    @pyqtSlot()
+    def _show_no_update(self) -> None:
+        self._show_bubble("You're up to date!")
+
+    @pyqtSlot(str, str)
+    def _show_update_found(self, version: str, url: str) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+
+        resp = QMessageBox.question(
+            self, "Update available",
+            f"Daemon v{version} is available. Download and install now?\n(Daemon will restart for installers)",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if resp != QMessageBox.StandardButton.Yes:
+            return
+        self._show_bubble("Downloading update...")
+        threading.Thread(target=self._download_and_apply_update, args=(version, url), daemon=True).start()
+
+    def _download_and_apply_update(self, version: str, url: str) -> None:
+        from PyQt6.QtCore import QMetaObject, Qt, Q_ARG
+
+        from src.system.auto_updater import download_update
+
+        dest = Path(tempfile.gettempdir()) / "Daemon-update" / Path(url.split("?")[0]).name
+        try:
+            download_update(url, dest)
+        except Exception as exc:
+            logger.warning("Update download failed: %s", type(exc).__name__)
+            QMetaObject.invokeMethod(
+                self, "_show_update_failed", Qt.ConnectionType.QueuedConnection,
+                Q_ARG(str, "Download failed. Check your connection and try again."),
+            )
+            return
+        QMetaObject.invokeMethod(
+            self, "_apply_downloaded_update", Qt.ConnectionType.QueuedConnection,
+            Q_ARG(str, str(dest)),
+        )
+
+    @pyqtSlot(str)
+    def _show_update_failed(self, message: str) -> None:
+        self._show_bubble(message)
+
+    @pyqtSlot(str)
+    def _apply_downloaded_update(self, downloaded: str) -> None:
+        import os
+
+        path = Path(downloaded)
+        if path.suffix.lower() == ".exe":
+            os.startfile(path)  # installer (Inno Setup closes the running app)
+            self._force_quit_app()
+        elif path.suffix.lower() == ".zip":
+            import zipfile
+
+            target = path.parent / "extracted"
+            with zipfile.ZipFile(path) as zf:
+                zf.extractall(target)
+            self._show_bubble("Update extracted — close Daemon and run the new Daemon.exe there.")
+            logger.info("Update zip extracted to %s", target)
+        else:
+            self._show_bubble(f"Downloaded update to {path}")
 
     def _open_settings(self) -> None:
         from .settings_dialog import SettingsDialog

@@ -22,6 +22,7 @@ class _Signals(QObject):
     observability_requested = pyqtSignal(str)
     talk_requested = pyqtSignal()
     setup_wizard = pyqtSignal()
+    check_updates = pyqtSignal()
 
 
 class PetContextMenu(QMenu):
@@ -44,6 +45,7 @@ class PetContextMenu(QMenu):
 
         self.addAction(make_icon("gear"), "Settings...", self.signals.settings_requested.emit)
         self.addAction(make_icon("person"), "Setup Wizard...", self.signals.setup_wizard.emit)
+        self.addAction(make_icon("reload"), "Check for Updates", self.signals.check_updates.emit)
 
         self.addSeparator()
 
