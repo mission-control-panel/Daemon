@@ -1,5 +1,14 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — Full A–Z audit (#3) → new TODO backlog (docs only, no code changed)
+
+- Four parallel read-only subaudits (UI / LLM+MCP+autonomy / system+memory+config / build+deps+tests) + in-session verification of every load-bearing claim. Report: `docs/audit-2026-12-13.md`; backlog refreshed in `TODO.md` (items 1–20 + smaller + U1–U3, all unchecked, awaiting owner approval). Suite at audit: 1100 passed, 2 skipped, 39.4s.
+- Headline must-fix: Force Sleep toggle never reaches FSM; jump/dash offsets accumulate per-tick (pet flung ~600px); pet Size never reaches painter (hitbox ≠ drawn pet) + dead squash code; packaged build can silently omit ffmpeg and misses `.opencode/plugins/graphify.js` in datas; thought-log text-mode rotation `UnicodeDecodeError` drops replies.
+- Should-fix cluster: release workflow bypasses tests/smoke; MCP ungated in-root reads + negative-limit dump + unbounded UIA walk; config save not crash-safe; coalescer triple brain write; SSE 1s timeout + `unicode_escape` mojibake; MCP schema cache pins failure; installer stale-exe reuse; PERIMETER never sleeps; wipe leaves RAG stale; health check single-shot; ghost-quit 15s hang; per-second UIA idle reads; typing buffer window-switch residual (IDE gate from Dec already in place — verified).
+- Downgraded after verification: MCP config exposure (live `daemon_config.json` verified key-free post-rotation; frozen layout unreachable) = defense-in-depth, not live leak. Typing password path likewise gated except window-switch residual.
+- Lean: -1 dep (`pydub`, dead on 3.14 verified), ~200 lines dead tests/code. Upgrades proposed: mcp 2.x spike, multi-monitor roaming, installer opencode-prereq check + release installer asset.
+- NOT RUN: live GUI/DPI visual confirmation, live servers, notebooks line-by-line.
+
 ## 2026-12-13 — Roadmap: Inno Setup installer (branch task-62-inno-installer)
 
 - `#60` onboarding merged (`2cfdaf1`); `#61` auto-updater merged (`5580afb`). Owner confirmed key rotation done ("1,2 done"); pre-rewrite stashes dropped by agent (remaining local gitleaks hits only in harness `refs/agents/*` checkpoint refs, left untouched).
