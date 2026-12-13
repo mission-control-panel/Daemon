@@ -22,9 +22,17 @@ if ($needsStage) {
     $ffmpegUrl = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-$ffmpegVersion-essentials_build.zip"
     $ffmpegSha256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
     $staged = $false
+    $downloaded = $false
     try {
         $zip = Join-Path $env:TEMP "ffmpeg-$ffmpegVersion-essentials_build.zip"
         Invoke-WebRequest -Uri $ffmpegUrl -OutFile $zip -UseBasicParsing
+        $downloaded = $true
+    } catch {
+        Write-Host "ffmpeg download failed ($($_.Exception.Message)); trying PATH copy."
+    }
+    # Verify outside the try: a SHA256 mismatch must throw, never fall
+    # through to PATH staging (only download failures may fall back).
+    if ($downloaded) {
         $actualSha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
         if ($actualSha -ne $ffmpegSha256) {
             throw "ffmpeg-$ffmpegVersion zip SHA256 mismatch: got $actualSha, expected $ffmpegSha256"
@@ -33,8 +41,6 @@ if ($needsStage) {
         Expand-Archive -Force $zip $extract
         $ff = Get-ChildItem $extract -Recurse -Filter ffmpeg.exe | Select-Object -First 1
         if ($ff) { Copy-Item $ff.FullName $binDir -Force; $staged = $true }
-    } catch {
-        Write-Host "ffmpeg download failed ($($_.Exception.Message)); trying PATH copy."
     }
     if (-not $staged) {
         $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
