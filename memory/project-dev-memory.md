@@ -1,5 +1,11 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — Audit fixes Task 4: build/release/docs/deps (branch task-65-audit-fixes, items 4,6,14 + smaller + U3)
+
+- ffmpeg pinned: build.ps1 downloads versioned Gyan 9.1 essentials zip, verifies recorded SHA256 `b9bbbb…58fd` (matches upstream `.sha256`; extracted exe byte-identical to staged bin/), throws if download+PATH staging both fail; spec bundles `.opencode/plugins`. Release workflow: test→build(ffmpeg assert+smoke+Inno installer asset)→publish needs chain; installer always rebuilds (no stale-exe guard) + Inno `[Code]` warns when `opencode.exe` missing from PATH.
+- pydub deleted (requirements + tts_worker probe/branch; wave/ffmpeg paths only); dead `mock_background_workers` fixture deleted (AGENTS/manifest updated; skill copies still stale); unused slow/unit/integration markers dropped (fast kept); secret script-tests wired into secret-scan.yml; `data/daemon_config.json` untracked via `git rm --cached` (on-disk hash unchanged `25330973…`); README file map/counts/deps/fences regenerated (1158 passed).
+- Verification: full suite 1158 passed, 2 skipped in 31.40s. Commits `1687d35`, `ee04f97`, `1aad30d`, `22f2786`, `638e956`, `d8cd438`, `39c18bc`. Report: `.superpowers/sdd/TODO/task-4-report.md`. NOT RUN: full PyInstaller build, packaged smoke, release workflow on GitHub (no tag yet), Inno end-to-end install (live exe locked dist/).
+
 ## 2026-12-13 — Audit fixes Task 2: MCP/LLM (branch task-65-audit-fixes, items 7,8,12,13)
 
 - MCP memory reads (`get_memory`/`query_memory`/`get_diary`/`read_file`) gated behind new `consent.allow_memory_read` (template default false, fail-closed `.get(key, False)`; config.py flat↔nested mappings added); `read_file`/`list_directory` deny `daemon_config.json` and `daemon_brain*` by name (brain+diary share that one path). Negative `query_memory` limit clamped to 0, `get_memory` capped at 8000 chars, git diff calls `timeout=10`. SSE read timeout `(2,30)`; `extract_dialogue_stream` decodes via `json.loads` (no more `unicode_escape` mojibake). MCP schema empty-cache failure timestamped, retried after 30s via injectable clock (successful cache still `force_refresh`-only).
