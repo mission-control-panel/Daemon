@@ -76,7 +76,7 @@ not emotions); changing the FSM (see `add-mcp-tool` / FSM docs in `AGENTS.md`).
 
 5. **Tests + verify** (see `run-tests` skill) — add tests for the new
    `EmotionProfile` and, if added, the evaluator branch. Use `safe_pet_window`
-   / `mock_background_workers`; never build `PetWindow` by hand.
+   from `tests/conftest.py`; never build `PetWindow` by hand.
 
 ## The Boundary (important)
 

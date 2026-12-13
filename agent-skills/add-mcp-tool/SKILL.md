@@ -79,7 +79,7 @@ Do NOT use for: changing FSM states or emotions (those are internal — see
 
 6. **Tests + verify** — add/extend tests under `tests/` and run the gate
    (see `run-tests` skill). Never instantiate `PetWindow` directly; use
-   `safe_pet_window` / `mock_background_workers`.
+   `safe_pet_window` from `tests/conftest.py`.
 
 ## Consent Tiers (Settings → Boundaries)
 
