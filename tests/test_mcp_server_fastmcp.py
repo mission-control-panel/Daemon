@@ -552,6 +552,32 @@ class TestMemoryReadConsentAndDenyList:
         assert all(c.kwargs.get("timeout") == 10 for c in co.call_args_list)
         assert "lastdiff" in self._text(result)
 
+    def _symlink_denied(self, tmp_path):
+        target = tmp_path / "daemon_config.json"
+        target.write_text('{"secret": "nope"}', encoding="utf-8")
+        link = tmp_path / "notes.txt"
+        try:
+            os.symlink(target, link)
+        except OSError:
+            pytest.skip("symlink creation not permitted on this Windows setup")
+        monkey = lambda rel, root=None: os.path.normpath(os.path.join(str(tmp_path), rel))
+        return monkey
+
+    def test_read_file_denies_symlink_to_denied_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("src.mcp_server._validate_mcp_path", self._symlink_denied(tmp_path))
+        t = self._thread({"allow_memory_read": True})
+        text = self._text(_handle_read_file(t, "notes.txt", None, None))
+        assert "denied" in text.lower()
+        assert "nope" not in text
+
+    def test_list_directory_omits_symlink_to_denied_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("src.mcp_server._validate_mcp_path", self._symlink_denied(tmp_path))
+        (tmp_path / "keep.txt").write_text("hi", encoding="utf-8")
+        result = _handle_list_directory(self._thread({"allow_memory_read": True}), ".")
+        names = [e["name"] for e in json.loads(self._text(result))]
+        assert "keep.txt" in names
+        assert "notes.txt" not in names
+
     def test_list_directory_omits_denied_names(self, tmp_path, monkeypatch):
         monkeypatch.setattr(
             "src.mcp_server._validate_mcp_path",

@@ -1135,9 +1135,9 @@ def _list_directory(relative_path: str) -> dict:
         return {"content": [{"type": "text", "text": json.dumps({"error": f"Not a directory: {relative_path}"})}]}
     entries = []
     for entry in sorted(os.listdir(abs_path)):
-        if _is_denied_read_name(entry):
-            continue
         full = os.path.join(abs_path, entry)
+        if _is_denied_read_name(entry) or _is_denied_read_name(os.path.realpath(full)):
+            continue
         if os.path.isdir(full):
             entries.append({"name": entry, "type": "directory"})
         else:
@@ -1157,6 +1157,10 @@ def _read_file(file_path: str, start_line: int, end_line: int) -> dict:
         abs_path = _validate_mcp_path(file_path)
     except ValueError as e:
         return {"content": [{"type": "text", "text": json.dumps({"error": str(e)})}]}
+    # A symlink with an innocent name may point at a denied file; check the
+    # resolved target's basename too, not just the caller-supplied one.
+    if _is_denied_read_name(os.path.realpath(abs_path)):
+        return {"content": [{"type": "text", "text": json.dumps({"error": f"Access denied: {file_path}"})}]}
     if not os.path.exists(abs_path):
         return {"content": [{"type": "text", "text": json.dumps({"error": f"File not found: {file_path}. Use list_directory to find available files."})}]}
     if not os.path.isfile(abs_path):
