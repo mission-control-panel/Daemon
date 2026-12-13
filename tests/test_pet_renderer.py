@@ -349,6 +349,27 @@ def test_bubble_rendering_with_floats(qapp):
         painter.end()
 
 
+def test_render_scale_applies_ctx_scale(qapp):
+    """ctx.scale (pet_scale) must reach the painter."""
+    from unittest.mock import MagicMock
+    from src.ui.pet_renderer import PetRenderer, RenderContext
+    from src.pet_fsm import PetState
+
+    renderer = PetRenderer()
+    renderer._draw_body = MagicMock()
+    renderer._draw_eyes = MagicMock()
+    renderer._draw_mouth = MagicMock()
+    mock_painter = MagicMock()
+    ctx = RenderContext(
+        state=PetState.CELEBRATE, pet_x=10, pet_y=10,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0,
+        wander_direction=1, bubble_text="", scale=1.5,
+        drag_velocity_x=0,
+    )
+    renderer.render(mock_painter, ctx)
+    mock_painter.scale.assert_called_with(1.5, 1.5)
+
+
 def test_perimeter_speedlines_with_float_pet_coords():
     """drawLine must not crash when pet coords are floats."""
     from PyQt6.QtGui import QImage, QPainter
@@ -373,7 +394,6 @@ def test_perimeter_speedlines_with_float_pet_coords():
         cursor_x=0,
         cursor_y=0,
         state_elapsed_ms=0,
-        land_elapsed_ms=0,
         edge="bottom",
         facing="right",
     )

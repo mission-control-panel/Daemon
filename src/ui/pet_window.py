@@ -28,7 +28,7 @@ from src.constants import (
     SILENCE_THRESHOLD, ENGAGED_THRESHOLD, BASE_INTERVAL_SEC,
     MAX_BACKOFF_SEC, BACKOFF_MULTIPLIER,
     BUBBLE_QUEUE_MAX_SIZE, BUBBLE_MAX_CHARS,
-    SQUASH_STRETCH_DURATION_MS, PERIMETER_FALL_CHANCE,
+    PERIMETER_FALL_CHANCE,
     RISKY_KEYWORDS,
     APM_PANIC_THRESHOLD_LOW, APM_PANIC_THRESHOLD_HIGH, APM_PANIC_COOLDOWN_SEC,
     BUBBLE_MS_PER_CHAR, BUBBLE_MIN_DURATION_MS, BUBBLE_MAX_DURATION_MS,
@@ -160,13 +160,6 @@ class PetWindow(QWidget):
         self._pet_y = self._ground_y
 
         self._fall_velocity = 0.0
-        self._land_time: float = 0.0
-        self._takeoff_time: float = 0.0
-        self._title_land_time: float = 0.0
-        # Pre-calculated elapsed times for paintEvent (to avoid computation during rendering)
-        self._takeoff_elapsed_ms: float = 0.0
-        self._title_land_elapsed_ms: float = 0.0
-        self._prepare_jump_elapsed_ms: float = 0.0
         self._last_window_rect = None
         self._drag_offset = QPoint(0, 0)
         self._drag_velocity_x = 0.0
@@ -497,7 +490,7 @@ class PetWindow(QWidget):
             self._click_through = ClickThroughManager(hwnd, self._get_click_geometry)
 
     def _get_click_geometry(self) -> QRect:
-        rect = QRect(int(self._pet_x), int(self._pet_y), int(PET_WIDTH * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)), int(PET_HEIGHT * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)))
+        rect = QRect(int(self._pet_x), int(self._pet_y), self._pet_width, self._pet_height)
         top_left = self.mapToGlobal(rect.topLeft())
         bottom_right = self.mapToGlobal(rect.bottomRight())
         rect = QRect(top_left, bottom_right)
@@ -1568,7 +1561,6 @@ class PetWindow(QWidget):
                                 import math
                                 self._fall_velocity = -math.sqrt(2 * GRAVITY_ACCELERATION * d)
                                 self._fsm.transition_to(PetState.FALLING)
-                                self._takeoff_time = time.time()
                                 self._prepare_jump_time = 0.0
                     else:
                         self._prepare_jump_time = 0.0
@@ -1638,16 +1630,6 @@ class PetWindow(QWidget):
             self._apply_action_positions()
             self._apply_physics(new_state, FSM_TICK_MS, current_rect)
             self._animator.update(FSM_TICK_MS, self._pet_x, self._pet_y)
-            # Pre-calculate elapsed times for paintEvent to avoid computation during rendering
-            ms_takeoff = (time.time() - getattr(self, '_takeoff_time', 0.0)) * 1000
-            self._takeoff_elapsed_ms = ms_takeoff if ms_takeoff <= 200 else 0.0
-            
-            ms_title_land = (time.time() - getattr(self, '_title_land_time', 0.0)) * 1000
-            self._title_land_elapsed_ms = ms_title_land if ms_title_land <= 200 else 0.0
-            
-            ms_prepare_jump = (time.time() - getattr(self, '_prepare_jump_time', 0.0)) * 1000
-            self._prepare_jump_elapsed_ms = ms_prepare_jump if 0 < ms_prepare_jump <= 150 else 0.0
-            
             self.update()
         except Exception as e:
             logger.critical("CRASH in _tick: %s", e, exc_info=True)
@@ -1690,7 +1672,7 @@ class PetWindow(QWidget):
 
         return FSMContext(
             cursor_pos=cursor,
-            pet_rect=(self._pet_x, self._pet_y, int(PET_WIDTH * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)), int(PET_HEIGHT * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0))),
+            pet_rect=(self._pet_x, self._pet_y, self._pet_width, self._pet_height),
             apm=self._current_apm,
             is_dragged=self._fsm.current_state == PetState.DRAGGED,
             is_falling=self._fsm.current_state == PetState.FALLING and (self._pet_y < self._ground_y or getattr(self, '_fall_velocity', 0.0) != 0.0),
@@ -1707,11 +1689,11 @@ class PetWindow(QWidget):
 
     @property
     def _pet_width(self) -> int:
-        return int(PET_WIDTH * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0))
+        return int(PET_WIDTH * getattr(self, '_pet_scale', 1.0))
 
     @property
     def _pet_height(self) -> int:
-        return int(PET_HEIGHT * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0))
+        return int(PET_HEIGHT * getattr(self, '_pet_scale', 1.0))
 
     def _scaled_cursor_pos(self) -> tuple[int, int]:
         pos = self.mapFromGlobal(self.cursor().pos())
@@ -1744,14 +1726,11 @@ class PetWindow(QWidget):
                         self._pending_bounce_velocity = -self._fall_velocity * 0.3
                         self._bounce_delay_ms = 120
                         self._fall_velocity = 0.0
-                        self._land_time = time.time()
                     else:
                         self._pet_y = w_top - PET_HEIGHT
                         self._fall_velocity = 0.0
                         self._ground_y = w_top - PET_HEIGHT
                         landed = True
-                        self._title_land_time = time.time()
-                        self._land_time = time.time()
 
             if not landed and self._pet_y >= self._ground_y and self._fall_velocity >= 0:
                 if self._fall_velocity > 10.0:
@@ -1759,12 +1738,10 @@ class PetWindow(QWidget):
                     self._pending_bounce_velocity = -self._fall_velocity * 0.3
                     self._bounce_delay_ms = 120
                     self._fall_velocity = 0.0
-                    self._land_time = time.time()
                 else:
                     self._pet_y = self._ground_y
                     self._fall_velocity = 0.0
                     landed = True
-                    self._land_time = time.time()
                 
             if landed:
                 self._fsm.current_state = PetState.IDLE
@@ -1848,7 +1825,7 @@ class PetWindow(QWidget):
     def mousePressEvent(self, event) -> None:
         local = event.position().toPoint()
         if event.button() == Qt.MouseButton.LeftButton:
-            pet_rect = QRect(int(self._pet_x), int(self._pet_y), int(PET_WIDTH * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)), int(PET_HEIGHT * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)))
+            pet_rect = QRect(int(self._pet_x), int(self._pet_y), self._pet_width, self._pet_height)
             if pet_rect.contains(local):
                 self._clear_bubble_queue()
                 self._fsm.current_state = PetState.DRAGGED
@@ -1893,7 +1870,7 @@ class PetWindow(QWidget):
 
     def contextMenuEvent(self, event) -> None:
         local = event.pos()
-        pet_rect = QRect(int(self._pet_x), int(self._pet_y), int(PET_WIDTH * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)), int(PET_HEIGHT * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)))
+        pet_rect = QRect(int(self._pet_x), int(self._pet_y), self._pet_width, self._pet_height)
         if pet_rect.contains(local):
             self._context_menu.exec(event.globalPos())
 
@@ -1901,16 +1878,6 @@ class PetWindow(QWidget):
         try:
             painter = QPainter(self)
             cursor = self._scaled_cursor_pos()
-            ms = (time.time() - self._land_time) * 1000
-            if ms > SQUASH_STRETCH_DURATION_MS:
-                land_elapsed_ms = 0.0
-            else:
-                land_elapsed_ms = ms
-            
-                        # Use pre-calculated elapsed times (updated in _tick) to avoid computation during rendering
-            takeoff_elapsed_ms = self._takeoff_elapsed_ms
-            title_land_elapsed_ms = self._title_land_elapsed_ms
-            prepare_jump_elapsed_ms = self._prepare_jump_elapsed_ms
 
             ctx = RenderContext(
                 state=self._fsm.current_state,
@@ -1922,19 +1889,15 @@ class PetWindow(QWidget):
                 wander_direction=self._wander_direction,
                 bubble_text=self._bubble_text,
                 drag_velocity_x=self._drag_velocity_x,
-                scale=self._scale * self._pet_scale,
+                scale=getattr(self, '_pet_scale', 1.0),
                 cursor_x=cursor[0],
                 cursor_y=cursor[1],
                 state_elapsed_ms=self._state_elapsed_ms,
-                land_elapsed_ms=land_elapsed_ms,
                 edge=self._perimeter_edge,
                 facing=self._perimeter_facing,
                 screen_rect=self._screen_rect,
                 emotion=self._animator.current_emotion,
                 animator=self._animator,
-                takeoff_elapsed_ms=takeoff_elapsed_ms,
-                title_land_elapsed_ms=title_land_elapsed_ms,
-                prepare_jump_elapsed_ms=prepare_jump_elapsed_ms,
                 action_stack=self._action_layer.get_active(),
                 ide_mode=self._ide_mode,
                 render_coding_mode=getattr(self, "_render_coding_mode", False),
@@ -1952,7 +1915,7 @@ class PetWindow(QWidget):
         if self._fsm.current_state == PetState.THINKING:
             return
         local = event.position().toPoint()
-        pet_rect = QRect(int(self._pet_x), int(self._pet_y), int(PET_WIDTH * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)), int(PET_HEIGHT * getattr(self, '_scale', 1.0) * getattr(self, '_pet_scale', 1.0)))
+        pet_rect = QRect(int(self._pet_x), int(self._pet_y), self._pet_width, self._pet_height)
         logger.debug("Double click coordinates: local=%s, pet_rect=%s, contains=%s", local, pet_rect, pet_rect.contains(local))
         if pet_rect.contains(local):
             self._show_input_field()

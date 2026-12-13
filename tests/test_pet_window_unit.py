@@ -665,6 +665,16 @@ def test_thought_log_rotation_survives_multibyte_straddle(tmp_path, monkeypatch)
 
 
 @pytest.mark.fast
+def test_pet_width_ignores_device_pixel_ratio(safe_pet_window):
+    from src.constants import PET_WIDTH, PET_HEIGHT
+    w = safe_pet_window
+    w._scale = 1.5  # DPR
+    w._pet_scale = 2.0
+    assert w._pet_width == int(PET_WIDTH * 2.0)
+    assert w._pet_height == int(PET_HEIGHT * 2.0)
+
+
+@pytest.mark.fast
 def test_forced_sleep_toggle_reaches_fsm_context(safe_pet_window):
     w = safe_pet_window
     w._idle_seconds = 999.0

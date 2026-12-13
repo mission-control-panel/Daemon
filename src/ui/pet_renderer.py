@@ -14,7 +14,7 @@ from src.constants import (
     ACCENT_YELLOW, ACCENT_RED,
     BUBBLE_BG, BUBBLE_BORDER, BUBBLE_TEXT_COLOR,
     BUBBLE_MAX_WIDTH, BUBBLE_PADDING, BUBBLE_CORNER_RADIUS, BUBBLE_FONT_SIZE,
-    HYPER_FLASH, SQUASH_STRETCH_DURATION_MS,
+    HYPER_FLASH,
 )
 from PyQt6.QtCore import QRectF, QPointF
 from PyQt6.QtGui import QPainterPath, QPolygon
@@ -31,20 +31,16 @@ class RenderContext:
     wander_direction: int    # -1 = left, 1 = right
     bubble_text: str
     drag_velocity_x: float   # used for drag rotation
-    scale: float             # devicePixelRatio, applied to all coord math
+    scale: float             # pet_scale only; multiplied into painter.scale
     cursor_x: int = 0        # global cursor x in logical pixels (same space as pet_x/pet_y)
     cursor_y: int = 0        # global cursor y in logical pixels
     state_elapsed_ms: int = 0
-    land_elapsed_ms: float = 0.0   # ms since last ground contact; 0.0 = no animation
     edge: str = "bottom"    # "bottom" | "left" | "top" | "right"
     facing: str = "right"   # direction along edge: "right" | "left" | "up" | "down"
     screen_rect: QRect = field(default_factory=lambda: QRect(0, 0, 0, 0))
     bubble_rect: QRect = field(default_factory=lambda: QRect(0, 0, 0, 0))
     emotion: 'Emotion | None' = None
     animator: 'EmotionAnimator | None' = None
-    takeoff_elapsed_ms: float = 0.0
-    title_land_elapsed_ms: float = 0.0
-    prepare_jump_elapsed_ms: float = 0.0
     action_stack: list = field(default_factory=list)
     ide_mode: bool = False          # True when a coding IDE is the foreground window
     render_coding_mode: bool = False
@@ -90,7 +86,7 @@ class PetRenderer:
         scale_x, scale_y, rotation = self._state_transform(ctx)
         if (rotation + expr_rot) != 0:
             painter.rotate(rotation + expr_rot)
-        painter.scale(scale_x * expr_sx, scale_y * expr_sy)
+        painter.scale(scale_x * ctx.scale * expr_sx, scale_y * ctx.scale * expr_sy)
 
         body_color = self._body_color(ctx)
         if expr_hue is not None:
@@ -173,39 +169,6 @@ class PetRenderer:
 
         if state == PetState.AUTONOMOUS_THINKING:
             return 1.0, 1.0, 0.0
-
-
-
-        if getattr(ctx, 'prepare_jump_elapsed_ms', 0.0) > 0:
-            ms = ctx.prepare_jump_elapsed_ms
-            frac = min(ms / 150.0, 1.0)
-            sx = 1.0 + frac * 0.3
-            sy = 1.0 - frac * 0.3
-            return sx, sy, 0.0
-
-        if getattr(ctx, 'takeoff_elapsed_ms', 0.0) > 0:
-            return 0.8, 1.3, 0.0
-            
-        if getattr(ctx, 'title_land_elapsed_ms', 0.0) > 0:
-            return 1.3, 0.7, 0.0
-
-        if ctx.land_elapsed_ms > 0:
-            ms = ctx.land_elapsed_ms
-            if ms < 120:
-                frac = ms / 120.0
-                sx = 1.25 + frac * 0.05
-                sy = 0.85 - frac * 0.15
-                return sx, sy, 0.0
-            elif ms < 240:
-                frac = (ms - 120) / 120.0
-                sx = 1.30 - frac * 0.55
-                sy = 0.70 + frac * 0.55
-                return sx, sy, 0.0
-            elif ms < SQUASH_STRETCH_DURATION_MS:
-                frac = (ms - 240) / (SQUASH_STRETCH_DURATION_MS - 240)
-                sx = 0.75 + frac * 0.25
-                sy = 1.25 - frac * 0.25
-                return sx, sy, 0.0
 
         return 1.0, 1.0, 0.0
 
