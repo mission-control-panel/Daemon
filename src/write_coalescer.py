@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QTimer
 
+from src.brain_store import BrainStore
+
 
 if TYPE_CHECKING:
     from src.memory import Memory
@@ -50,32 +52,90 @@ class WriteCoalescer:
         self._generation[kind] += 1
 
     def flush(self) -> None:
-        for kind in ("memory", "history", "diary", "response_cache"):
-            if not self._dirty.get(kind):
+        brain_kinds = [
+            kind for kind in ("memory", "history", "diary") if self._dirty.get(kind)
+        ]
+        shared = self._shared_brain(brain_kinds) if len(brain_kinds) >= 2 else None
+        if shared is not None:
+            self._flush_shared(brain_kinds, shared)
+        else:
+            for kind in brain_kinds:
+                self._flush_one(kind)
+        if self._dirty.get("response_cache"):
+            self._flush_one("response_cache")
+
+    def _shared_brain(self, kinds: list[str]) -> BrainStore | None:
+        """The single BrainStore shared by all dirty kinds, if any.
+
+        pet_window wires Memory/History/DiaryStore to one brain_path,
+        so BrainStore.get_instance returns one instance. Any store
+        without that brain (distinct path, test double) disqualifies
+        the shared path and the caller falls back to per-kind saves
+        for that flush.
+        """
+        stores = {
+            "memory": self._memory,
+            "history": self._history,
+            "diary": self._diary_store,
+        }
+        brain = None
+        for kind in kinds:
+            store = stores.get(kind)
+            if store is None:
                 continue
-            generation = self._generation.get(kind, 0)
-            try:
-                if kind == "memory":
-                    result = self._memory.save()
-                elif kind == "history":
-                    result = self._history.save()
-                elif kind == "diary":
-                    result = self._flush_diary()
-                elif kind == "response_cache":
-                    result = None
-            except Exception as e:
-                # Keep dirty on failure so a later flush retries.
-                logging.warning(f"[WriteCoalescer] {kind} flush failed: {e}")
-                continue
-            if result is False:
-                logging.warning(
-                    f"[WriteCoalescer] {kind} flush failed: save returned False"
-                )
-                continue
-            # A mark_dirty during save bumped the generation; that newer
-            # state was not necessarily saved, so stay dirty for next flush.
-            if self._generation.get(kind, 0) == generation:
+            candidate = getattr(store, "_brain", None)
+            if not isinstance(candidate, BrainStore):
+                return None
+            if brain is None:
+                brain = candidate
+            elif candidate is not brain:
+                return None
+        return brain
+
+    def _flush_shared(self, kinds: list[str], brain: BrainStore) -> None:
+        generations = {kind: self._generation.get(kind, 0) for kind in kinds}
+        try:
+            if "diary" in kinds and self._diary_store is not None:
+                # In-memory migrate/prune only; the one brain.save()
+                # below persists all three kinds. brain.lock is taken
+                # and released inside prepare_for_flush (outer lock);
+                # no store lock is held here.
+                self._diary_store.prepare_for_flush()
+            result = brain.save()
+        except Exception as e:
+            logging.warning(f"[WriteCoalescer] shared brain flush failed: {e}")
+            return
+        if result is False:
+            logging.warning("[WriteCoalescer] shared brain flush failed: save returned False")
+            return
+        for kind in kinds:
+            if self._generation.get(kind, 0) == generations[kind]:
                 self._dirty[kind] = False
+
+    def _flush_one(self, kind: str) -> None:
+        generation = self._generation.get(kind, 0)
+        try:
+            if kind == "memory":
+                result = self._memory.save()
+            elif kind == "history":
+                result = self._history.save()
+            elif kind == "diary":
+                result = self._flush_diary()
+            else:  # response_cache path unchanged
+                result = None
+        except Exception as e:
+            # Keep dirty on failure so a later flush retries.
+            logging.warning(f"[WriteCoalescer] {kind} flush failed: {e}")
+            return
+        if result is False:
+            logging.warning(
+                f"[WriteCoalescer] {kind} flush failed: save returned False"
+            )
+            return
+        # A mark_dirty during save bumped the generation; that newer
+        # state was not necessarily saved, so stay dirty for next flush.
+        if self._generation.get(kind, 0) == generation:
+            self._dirty[kind] = False
 
     def _flush_diary(self):
         if self._diary_store is None:

@@ -127,6 +127,17 @@ class DiaryStore(StorageBackend):
                 "synced": self._diary_synced,
             }
 
+    def prepare_for_flush(self) -> None:
+        """Migrate + prune in memory under brain.lock (no disk write).
+
+        Lets WriteCoalescer batch diary with Memory/History into one
+        shared BrainStore.save() instead of a second full-brain write.
+        """
+        with self._brain.lock:
+            self._diary_entries = _migrate_entries(self._diary_entries)
+            self._diary_entries = self.prune(self._diary_entries)
+            self._has_written = True
+
     def save(self) -> bool:
         # Atomic flush of the CURRENT in-memory diary (entries+synced) for
         # WriteCoalescer: migrate+prune+snapshot+save happen in a single
@@ -137,9 +148,7 @@ class DiaryStore(StorageBackend):
         # round-trip set it back to the same value). Whole-list replace
         # semantics stay in write() for its other callers.
         with self._brain.lock:
-            self._diary_entries = _migrate_entries(self._diary_entries)
-            self._diary_entries = self.prune(self._diary_entries)
-            self._has_written = True
+            self.prepare_for_flush()
             return self._brain.save()
 
     def write(self, entries: list, synced: int) -> bool:
