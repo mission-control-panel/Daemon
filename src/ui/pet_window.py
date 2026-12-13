@@ -403,8 +403,7 @@ class PetWindow(QWidget):
         self._brain_disconnected = False
         self._refill_in_progress = False
         self._health_timer = QTimer(self)
-        self._health_timer.setSingleShot(True)
-        self._health_timer.setInterval(3000)
+        self._health_timer.setInterval(10_000)
         self._health_timer.timeout.connect(self._on_health_check)
         self._health_timer.start()
 
@@ -897,6 +896,11 @@ class PetWindow(QWidget):
             is_autonomous=True,
         )
         self._summary_worker.response_ready.connect(self._on_summary_ready)
+        if on_complete is not None and hasattr(self._summary_worker, "error_occurred"):
+            # A failed summary must still finish quit now, not after the
+            # 15s failsafe. _finalize_quit is double-call-guarded.
+            self._summary_worker.error_occurred.connect(
+                lambda *_a, cb=on_complete: cb())
         self._summary_worker.start()
 
     def _on_summary_ready(self, items: list[dict]) -> None:
@@ -2380,6 +2384,7 @@ class PetWindow(QWidget):
         self._history.clear()
         self._diary_store.clear()
         self._response_manager.clear()
+        self._refresh_rag_records()
         self._fsm.transition_to(PetState.IDLE)
         self._show_bubble("whoa... what... where am I? who are you?")
 
@@ -2519,7 +2524,7 @@ class PetWindow(QWidget):
         from src.constants import MCP_PORT
         import socket
         try:
-            with socket.create_connection(("127.0.0.1", MCP_PORT), timeout=2):
+            with socket.create_connection(("127.0.0.1", MCP_PORT), timeout=0.5):
                 logger.debug("MCP server health check OK")
         except (OSError, socket.timeout) as e:
             logger.warning("MCP server health check FAILED: %s", e)

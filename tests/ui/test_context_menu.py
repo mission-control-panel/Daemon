@@ -53,5 +53,10 @@ def test_wipe_memory_asks_once(safe_pet_window, monkeypatch):
         return QMessageBox.StandardButton.Yes
 
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(fake_warning))
+    safe_pet_window._memory.remember("wipe_probe", "secret fact")
+    safe_pet_window._refresh_rag_records()
+    assert safe_pet_window._rag_retriever._records  # seeded into RAG index
     safe_pet_window._on_wipe_memory()
     assert len(calls) == 1
+    assert safe_pet_window._rag_records() == []
+    assert safe_pet_window._rag_retriever._records == []

@@ -675,6 +675,52 @@ def test_pet_width_ignores_device_pixel_ratio(safe_pet_window):
 
 
 @pytest.mark.fast
+def test_health_timer_repeats_every_10s(safe_pet_window):
+    t = safe_pet_window._health_timer
+    assert t.isSingleShot() is False
+    assert t.interval() == 10_000
+
+
+@pytest.mark.fast
+def test_mcp_health_probe_timeout_is_half_second(safe_pet_window, monkeypatch):
+    import socket
+    seen = {}
+
+    class _Conn:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_connect(addr, timeout=None):
+        seen["timeout"] = timeout
+        return _Conn()
+
+    monkeypatch.setattr(socket, "create_connection", fake_connect)
+    safe_pet_window._check_mcp_health()
+    assert seen["timeout"] == 0.5
+
+
+@pytest.mark.fast
+def test_ghost_summary_error_triggers_completion(safe_pet_window):
+    from PyQt6.QtCore import QObject, pyqtSignal
+
+    class _FakeWorker(QObject):
+        response_ready = pyqtSignal(list)
+        error_occurred = pyqtSignal(str)
+        def start(self): pass
+
+    worker = _FakeWorker()
+    safe_pet_window._history = MagicMock()
+    safe_pet_window._history.get_recent.return_value = [
+        {"user_input": "hi", "daemon_response": "hello"}] * 12
+    safe_pet_window._make_llm_worker = MagicMock(return_value=worker)
+    done = []
+    safe_pet_window._trigger_ghost_summarization(
+        on_complete=lambda: done.append(True))
+    worker.error_occurred.emit("boom")
+    assert done == [True]
+
+
+@pytest.mark.fast
 def test_forced_sleep_toggle_reaches_fsm_context(safe_pet_window):
     w = safe_pet_window
     w._idle_seconds = 999.0
