@@ -629,3 +629,13 @@ def test_remember_empty_value_rejected_with_feedback(safe_pet_window, tmp_path):
     _submit(win, "!remember k:")
     assert mem.get_all() == {}
     assert any("usage is !remember" in str(c) for c in win._show_bubble.call_args_list)
+
+
+@pytest.mark.fast
+def test_forced_sleep_toggle_reaches_fsm_context(safe_pet_window):
+    w = safe_pet_window
+    w._idle_seconds = 999.0
+    w._on_sleep_toggle(False)
+    assert w._idle_seconds == 0
+    w._forced_sleep = True
+    assert w._build_fsm_context().forced_sleep is True

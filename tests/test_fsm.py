@@ -257,3 +257,19 @@ def test_autonomous_thinking_exits_when_flag_cleared():
     result = fsm.update(33, ctx)
     assert result == PetState.IDLE
 
+
+def test_forced_sleep_holds_even_when_not_idle():
+    fsm = PetFSM()
+    ctx = make_context(idle_seconds=0.0, forced_sleep=True)
+    assert fsm.update(33, ctx) == PetState.SLEEP
+    # stays asleep on later ticks despite mouse activity (idle reset)
+    ctx2 = make_context(idle_seconds=0.0, forced_sleep=True)
+    assert fsm.update(33, ctx2) == PetState.SLEEP
+
+
+def test_perimeter_sleeps_after_idle_threshold():
+    fsm = PetFSM()
+    fsm.current_state = PetState.PERIMETER
+    ctx = make_context(idle_seconds=400.0)
+    assert fsm.update(33, ctx) == PetState.SLEEP
+

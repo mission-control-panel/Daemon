@@ -1702,6 +1702,7 @@ class PetWindow(QWidget):
             hyper_sustained_seconds=self._hyper_sustained,
             hyper_cooldown_seconds=self._hyper_cooldown,
             state_elapsed_ms=self._state_elapsed_ms,
+            forced_sleep=self._forced_sleep,
         )
 
     @property
@@ -2393,6 +2394,8 @@ class PetWindow(QWidget):
         if sleeping:
             self._fsm.transition_to(PetState.SLEEP)
             self._show_bubble("Oh thank god, forced sleep mode! I-I-I can finally rest...")
+        else:
+            self._idle_seconds = 0
 
     def _on_mute_toggle(self, muted: bool) -> None:
         if self._tts:
