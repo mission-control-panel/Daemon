@@ -114,27 +114,35 @@ class TestTTSWorker:
 
     def test_apply_pitch_filter_accepts_bytesio(self):
         worker = TTSWorker(pitch=1.15)
-        # Produce minimal valid MP3 frame bytes (no headers — pydub reads from raw frames)
+        # Produce minimal valid MP3 frame bytes (raw frames, no headers)
         # A valid MP3 frame sync word is 0xFF 0xFB (MPEG1, layer 3, no CRC)
         mp3_frame = b"\xff\xfb\x90\x00" + b"\x00" * 413  # 417-byte MP3 frame
         mp3_data = mp3_frame * 5  # 5 frames = ~0.12s audio
         bio = io.BytesIO(mp3_data)
 
         result = worker._apply_pitch_filter(bio)
-        # Without pydub, returns None; with pydub, returns (raw_pcm, rate, ch, sw)
+        # ffmpeg decode path: returns None or (raw_pcm, rate, ch, sw)
         if result is not None:
             raw, play_rate, nch, sw = result
             assert len(raw) > 0
             assert play_rate > 0
 
-    def test_apply_pitch_filter_decodes_mp3_with_ffmpeg_when_pydub_unavailable(self):
+    def test_apply_pitch_filter_str_wav_uses_wave_pitch(self, tmp_path):
+        worker = TTSWorker(pitch=1.5)
+        wav = tmp_path / "in.wav"
+        wav.write_bytes(_make_wav_bytes(nframes=100, rate=22050))
+        result = worker._apply_pitch_filter(str(wav))
+        assert result is not None
+        _raw, play_rate, _nch, _sw = result
+        assert play_rate == int(22050 * 1.5)
+
+    def test_apply_pitch_filter_decodes_mp3_with_ffmpeg(self):
         worker = TTSWorker()
         wav_bytes = _make_wav_bytes(nframes=100)
         completed = MagicMock(stdout=wav_bytes)
         source = io.BytesIO(b"mp3")
 
-        with patch("src.system.tts_worker._PYDUB_AVAILABLE", False), \
-            patch("src.system.tts_worker.subprocess.run", return_value=completed) as run:
+        with patch("src.system.tts_worker.subprocess.run", return_value=completed) as run:
             result = worker._apply_pitch_filter(source)
 
         assert result is not None
