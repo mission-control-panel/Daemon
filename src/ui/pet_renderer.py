@@ -526,7 +526,7 @@ class PetRenderer:
 
         fm = painter.fontMetrics()
         line_width = BUBBLE_MAX_WIDTH - 2 * BUBBLE_PADDING
-        lines = self._wrap_text(text, fm, line_width)
+        lines = self._wrap_cached(text, fm, line_width)
         line_h = fm.height()
         bubble_w = min(BUBBLE_MAX_WIDTH, max(fm.horizontalAdvance(l) for l in lines) + 2 * BUBBLE_PADDING)
         bubble_h = line_h * len(lines) + 2 * BUBBLE_PADDING
@@ -571,6 +571,21 @@ class PetRenderer:
         painter.setPen(QPen(QColor(BUBBLE_TEXT_COLOR)))
         for i, line in enumerate(lines):
             painter.drawText(bx + BUBBLE_PADDING, by + BUBBLE_PADDING + (i + 1) * int(line_h), line)
+
+    def _wrap_cached(self, text: str, fm: QFontMetrics, max_width: int) -> list:
+        # Key includes width so resize/rescale never serves a stale wrap.
+        # Font is fixed inside _draw_bubble, so (text, width) fully keys it.
+        cache = getattr(self, "_wrap_cache", None)
+        if cache is None:
+            cache = self._wrap_cache = {}
+        key = (text, int(max_width))
+        lines = cache.get(key)
+        if lines is None:
+            if len(cache) >= 16:
+                cache.clear()
+            lines = self._wrap_text(text, fm, max_width)
+            cache[key] = lines
+        return lines
 
     @staticmethod
     def _wrap_text(text: str, fm: QFontMetrics, max_width: int) -> list:

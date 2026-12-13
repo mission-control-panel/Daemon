@@ -32,6 +32,20 @@ def test_wrap_text_preserves_explicit_newlines(qapp):
     assert wrapped == ["line one", "line two"]
 
 
+def test_wrap_cache_reuses_same_text_width_and_recomputes_on_width_change(qapp):
+    """_draw_bubble wrap cache: same (text,width) reuses, width change recomputes."""
+    font = QFont("Segoe UI")
+    fm = QFontMetrics(font)
+    renderer = PetRenderer()
+    text = "Hello world from a test string that should wrap"
+    first = renderer._wrap_cached(text, fm, 100)
+    second = renderer._wrap_cached(text, fm, 100)
+    assert second is first
+    wider = renderer._wrap_cached(text, fm, 1000)
+    assert wider is not first
+    assert wider == PetRenderer._wrap_text(text, fm, 1000)
+
+
 def test_eye_angle_right():
     pet_cx, pet_cy = 120.0, 525.0
     cursor_x, cursor_y = 200, 525

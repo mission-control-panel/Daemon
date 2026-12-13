@@ -415,6 +415,7 @@ class PetWindow(QWidget):
         # Monotonic time tracking for drift-free timers
         self._last_tick_time = time.monotonic()
         self._last_master_tick_time = time.monotonic()
+        self._tick_log_state: dict = {}
 
         self._input_field = QLineEdit(self)
         self._input_field.setFixedSize(INPUT_WIDTH, INPUT_HEIGHT)
@@ -645,7 +646,40 @@ class PetWindow(QWidget):
                 self._screen_time_tick = 0
         except Exception as e:
             # Log and continue: re-raising here crash-loops every tick.
-            logger.critical("CRASH in _master_tick: %s", e, exc_info=True)
+            self._log_tick_exception("CRASH in _master_tick", e)
+
+    def _log_tick_exception(self, where: str, exc: BaseException) -> None:
+        """Log a tick crash at most once per second per (where, type, message)."""
+        sig = (where, type(exc).__name__, str(exc))
+        now = time.monotonic()
+        state = self.__dict__.setdefault("_tick_log_state", {})
+        last = state.get(sig)
+        if last is not None and now - last < 1.0:
+            return
+        if len(state) > 64:
+            state.clear()
+        state[sig] = now
+        logger.critical("%s: %s", where, exc, exc_info=True)
+
+    def _schedule_tick_repaint(self, prev_rect, prev_bubble_rect, prev_state) -> None:
+        curr_rect = self._pet_rect()
+        bubble_rect = getattr(self, "_bubble_rect", QRect())
+        bubble_text = getattr(self, "_bubble_text", "")
+        if (prev_state == PetState.SLEEP
+                and self._fsm.current_state == PetState.SLEEP
+                and not bubble_text
+                and prev_bubble_rect.isEmpty() and bubble_rect.isEmpty()
+                and curr_rect == prev_rect):
+            return  # asleep, stationary, nothing said: skip the 30fps repaint
+        if bubble_text and bubble_rect.isEmpty():
+            self.update()  # new bubble not yet measured by the painter
+            return
+        rect = prev_rect.united(curr_rect)
+        for b in (prev_bubble_rect, bubble_rect):
+            if not b.isEmpty():
+                rect = rect.united(b)
+        # Margin covers Zzz/dots/particles/aura/tail drawn outside those rects.
+        self.update(rect.adjusted(-48, -48, 48, 48))
 
     def _update_screen_time(self) -> None:
         today = datetime.now().strftime("%Y-%m-%d")
@@ -1514,6 +1548,9 @@ class PetWindow(QWidget):
         if self.__dict__.get('_force_quit', False):
             return
         try:
+            prev_rect = self._pet_rect()
+            prev_bubble_rect = QRect(getattr(self, "_bubble_rect", QRect()))
+            prev_state = self._fsm.current_state
             self._window_rect_cache_tick += 1
             if self._window_rect_cache_tick >= self._WINDOW_RECT_CACHE_TICKS:
                 self._window_rect_cache_tick = 0
@@ -1636,9 +1673,9 @@ class PetWindow(QWidget):
             self._apply_action_positions()
             self._apply_physics(new_state, FSM_TICK_MS, current_rect)
             self._animator.update(FSM_TICK_MS, self._pet_x, self._pet_y)
-            self.update()
+            self._schedule_tick_repaint(prev_rect, prev_bubble_rect, prev_state)
         except Exception as e:
-            logger.critical("CRASH in _tick: %s", e, exc_info=True)
+            self._log_tick_exception("CRASH in _tick", e)
 
     def _build_fsm_context(self) -> FSMContext:
         cursor = self._scaled_cursor_pos()

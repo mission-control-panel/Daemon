@@ -763,6 +763,70 @@ def test_ghost_summary_error_triggers_completion(safe_pet_window):
 
 
 @pytest.mark.fast
+def test_tick_sleep_no_bubble_skips_repaint(safe_pet_window, monkeypatch):
+    """SLEEP + no bubble + stationary pet: tick must not schedule any update."""
+    from src.pet_fsm import PetState
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    calls = []
+    monkeypatch.setattr(w, "update", lambda *a, **k: calls.append(a))
+    w._fsm.current_state = PetState.SLEEP
+    w._fsm.update = lambda dt, ctx: PetState.SLEEP
+    w._bubble_text = ""
+    w._bubble_rect = QRect()
+    w._bubble_timer_ms = 0
+    w._boredom_timer_ms = 90000
+    w._pet_x, w._pet_y = 200, 400
+    monkeypatch.setattr(w, "_update_ground_y", lambda *a, **k: None)
+    w._tick()
+    assert calls == []
+
+
+@pytest.mark.fast
+def test_tick_awake_schedules_partial_update_with_rect(safe_pet_window, monkeypatch):
+    """Awake tick must repaint only a rect (prev/curr pet), never bare full update()."""
+    from src.pet_fsm import PetState
+    from PyQt6.QtCore import QRect
+    w = safe_pet_window
+    calls = []
+    monkeypatch.setattr(w, "update", lambda *a, **k: calls.append((a, k)))
+    w._fsm.current_state = PetState.IDLE
+    w._fsm.update = lambda dt, ctx: PetState.IDLE
+    w._bubble_text = ""
+    w._bubble_rect = QRect()
+    w._bubble_timer_ms = 0
+    w._boredom_timer_ms = 90000
+    w._pet_x, w._pet_y = 200, 400
+    monkeypatch.setattr(w, "_update_ground_y", lambda *a, **k: None)
+    w._tick()
+    assert len(calls) == 1
+    args, _kwargs = calls[0]
+    assert len(args) == 1 and isinstance(args[0], QRect)
+    assert args[0].contains(w._pet_rect().center())
+
+
+@pytest.mark.fast
+def test_tick_exception_log_once_per_second_per_signature(monkeypatch):
+    """Identical tick exception logs at most once/sec; new signature always logs."""
+    import src.ui.pet_window as pw
+    win = PetWindow.__new__(PetWindow)
+    win._tick_log_state = {}
+    logged = []
+    monkeypatch.setattr(pw.logger, "critical", lambda *a, **k: logged.append((a, k)))
+    fake_now = [1000.0]
+    monkeypatch.setattr("time.monotonic", lambda: fake_now[0])
+    err = ValueError("boom")
+    win._log_tick_exception("CRASH in _tick", err)
+    win._log_tick_exception("CRASH in _tick", err)  # same second: suppressed
+    assert len(logged) == 1
+    win._log_tick_exception("CRASH in _tick", ValueError("other"))  # new sig: logs
+    assert len(logged) == 2
+    fake_now[0] += 1.1
+    win._log_tick_exception("CRASH in _tick", err)  # after 1s: logs again
+    assert len(logged) == 3
+
+
+@pytest.mark.fast
 def test_forced_sleep_toggle_reaches_fsm_context(safe_pet_window):
     w = safe_pet_window
     w._idle_seconds = 999.0
