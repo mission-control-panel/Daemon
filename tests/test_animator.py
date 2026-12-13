@@ -102,23 +102,6 @@ class TestEmotionAnimator:
         a.set_emotion(Emotion.FEAR, elapsed_ms=500)
         assert a._elapsed_ms == 500
 
-    def test_get_transform_returns_three_floats(self):
-        a = EmotionAnimator()
-        sx, sy, rot = a.get_transform(None, 0.0, 0)
-        assert isinstance(sx, float)
-        assert isinstance(sy, float)
-        assert isinstance(rot, float)
-
-    def test_get_transform_mirth(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.MIRTH)
-        sx, sy, rot = a.get_transform(None, 0.0, 0)
-        assert sx >= 0.5
-        assert sy >= 0.0
-        assert rot == 0.0
-
-
-
     def test_get_body_color_returns_qcolor(self):
         a = EmotionAnimator()
         result = a.get_body_color(QColor("#5B8DEF"))
@@ -229,14 +212,10 @@ class TestEmotionAnimator:
         for emo in Emotion:
             a.set_emotion(emo, elapsed_ms=0)
             a.update(33, 50, 60)
-            sx, sy, rot = a.get_transform(None, 0.0, 0)
             _ = a.get_body_color(QColor("#5B8DEF"))
             _ = a.get_overlay()
-            # The only public surface is transform, body_color, overlay, particles
-            # All read-only — no setter for X/Y exists
-            assert isinstance(sx, float)
-            assert isinstance(sy, float)
-            assert isinstance(rot, float)
+            # Public read surfaces are body_color/overlay/particles;
+            # all read-only — no setter for X/Y exists
         # Verify private members don't store coord data
         assert not hasattr(a, '_pet_x')
         assert not hasattr(a, '_pet_y')
@@ -327,30 +306,6 @@ class TestEmotionAnimator:
         assert len(a._particles.particles) == 0
 
     # ── NAVARASA VISUAL APPEARANCE TESTS ────────────────────────────────────
-
-    def test_navarasa_emotions_visual_transforms(self):
-        """Test that each navarasa emotion produces unique visual transforms."""
-        navarasa_tests = [
-            (Emotion.MIRTH, (1.0, 1.0, 0.0), "MIRTH - gentle breathing"),
-            (Emotion.ANGER, (1.0, 1.0, 0.0), "ANGER - jittering"),
-            (Emotion.FEAR, (1.3, 0.7, 0.0), "FEAR - stretched tall"),
-            (Emotion.DISGUST, (0.8, 1.0, 0.0), "DISGUST - squished"),
-            (Emotion.PATHOS, (1.0, 0.9, 0.0), "PATHOS - slightly flat"),
-            (Emotion.DEVOTION, (1.0, 1.0, 0.0), "DEVOTION - heart glow"),
-            (Emotion.HEROISM, (0.85, 1.3, 0.0), "HEROISM - golden flash"),
-            (Emotion.WONDER, (1.0, 1.0, 0.0), "WONDER - shrink/grow"),
-            (Emotion.TRANQUILITY, (1.0, 1.0, 0.0), "TRANQUILITY - slow breathe"),
-        ]
-
-        for emotion, expected_transform, description in navarasa_tests:
-            a = EmotionAnimator()
-            a.set_emotion(emotion)
-            sx, sy, rot = a.get_transform(None, 0.0, 0)
-            assert isinstance(sx, float), f"{description}: scale_x must be float"
-            assert isinstance(sy, float), f"{description}: scale_y must be float"
-            assert isinstance(rot, float), f"{description}: rotation must be float"
-            assert sx > 0, f"{description}: scale_x must be positive"
-            assert sy > 0, f"{description}: scale_y must be positive"
 
     def test_navarasa_emotions_body_colors(self):
         """Test that each navarasa emotion produces unique body colors."""
@@ -481,21 +436,13 @@ class TestEmotionAnimator:
         for i, emotion in enumerate(priority_order):
             a = EmotionAnimator()
             a.set_emotion(emotion)
-            sx, sy, rot = a.get_transform(None, 0.0, 0)
 
-            # Each emotion should have unique transform characteristics
-            # Note: DEVOTION and TRANQUILITY both have (1.0, 1.0, 0.0) transform
-            # So we need to test other characteristics as well
             for j, other_emotion in enumerate(priority_order):
                 if i != j:
                     b = EmotionAnimator()
                     b.set_emotion(other_emotion)
-                    ox, oy, orot = b.get_transform(None, 0.0, 0)
 
-                    # Test transform OR body color OR overlays OR particle emission OR opacity
-                    transform_differs = (
-                        sx != ox or sy != oy or rot != orot
-                    )
+                    # Test body color OR overlays OR particle emission OR opacity
                     body_color_differs = a.get_body_color(QColor("#5B8DEF")) != b.get_body_color(QColor("#5B8DEF"))
                     overlays_differs = a.get_overlay() != b.get_overlay()
                     opacity_differs = a.get_opacity() != b.get_opacity()
@@ -505,7 +452,7 @@ class TestEmotionAnimator:
                     particles_differs = len(a._particles.particles) != len(b._particles.particles)
 
                     # At least one characteristic should be different
-                    assert (transform_differs or body_color_differs or 
+                    assert (body_color_differs or
                            overlays_differs or particles_differs or opacity_differs), \
                         f"{emotion.name} and {other_emotion.name} should have different characteristics"
 
@@ -718,9 +665,6 @@ class TestEmotionAnimator:
             a = EmotionAnimator()
             a.set_emotion(emotion)
 
-            # Get transform
-            sx, sy, rot = a.get_transform(None, 0.0, 0)
-
             # Get body color
             base_color = QColor("#5B8DEF")
             body_color = a.get_body_color(base_color)
@@ -737,7 +681,6 @@ class TestEmotionAnimator:
 
             visual_characteristics.append({
                 'emotion': emotion,
-                'transform': (sx, sy, rot),
                 'body_color': body_color,
                 'overlays': overlays,
                 'particle_count': particle_count,
@@ -748,14 +691,13 @@ class TestEmotionAnimator:
         for i, char1 in enumerate(visual_characteristics):
             for j, char2 in enumerate(visual_characteristics[i+1:], i+1):
                 # At least one characteristic should be different
-                transforms_match = char1['transform'] == char2['transform']
                 colors_match = char1['body_color'] == char2['body_color']
                 overlays_match = char1['overlays'] == char2['overlays']
                 particles_match = char1['particle_count'] == char2['particle_count']
                 opacity_match = char1['opacity'] == char2['opacity']
 
                 # If all characteristics match, it's a duplicate
-                if transforms_match and colors_match and overlays_match and particles_match and opacity_match:
+                if colors_match and overlays_match and particles_match and opacity_match:
                     assert False, \
                         f"Emotions {char1['emotion'].name} and {char2['emotion'].name} have identical visual characteristics"
 
@@ -787,11 +729,6 @@ class TestEmotionAnimator:
             # Update to advance time
             a.update(100, 100, 100)
 
-            # Verify visual characteristics
-            sx, sy, rot = a.get_transform(None, 0.0, 0)
-            assert isinstance(sx, float) and isinstance(sy, float) and isinstance(rot, float)
-            assert sx > 0 and sy > 0
-
             # Verify body color
             body_color = a.get_body_color(QColor("#5B8DEF"))
             assert isinstance(body_color, QColor)
@@ -811,7 +748,6 @@ class TestEmotionAnimator:
         for emotion in Emotion:
             a.set_emotion(emotion, elapsed_ms=0)
             a.update(33, 50, 60)
-            sx, sy, rot = a.get_transform(None, 0.0, 0)
             _ = a.get_body_color(QColor("#5B8DEF"))
             # Verify private members don't store coord data
             assert not hasattr(a, '_pet_x')
