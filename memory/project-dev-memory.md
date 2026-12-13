@@ -1,5 +1,11 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — Persona calm-down + shared autonomous sessions (branch task-67-persona-calm)
+
+- Owner answers (asked explicitly this round): prosody keep moderate; tone down catchphrase/intro repetition; refill only when pool <2; reuse opencode sessions for autonomous too; tag v0.1.0 after merge.
+- Changes: `thought_pool_threshold` 5→2 (template + live config line edit, file still untracked); prompt anchors strengthened in both triggers + refill prompt (`build_mixed_bag_prompt` previously carried no persona discipline at all — scripted refill lines traced to this); `_make_llm_worker(ephemeral=...)` — chat+autonomous share the per-run OpenCodeSessionManager, refill/summary/code-scan pass `ephemeral=True`; AGENTS.md Threads invariant updated to match; pinning test in test_session_reuse.py rewritten to the new contract.
+- Verification: persona/session/context tests pass; full suite 1201 passed, 2 skipped, 35.37s.
+
 ## 2026-12-13 — Dialogue quality + TTS feel (branch task-66-dialogue-feel)
 
 - Log forensics (daemon logs + thoughts log + live /metrics): provider latency dominates (opencode free model p50 7.5–10s, first-visible often >10s; queue/parse ~0); refill churn every ~75s in Dec-11 log; parse failures 1–2/session with raw meta text ("Using brainstorming to generate a pet response. Flail!", "Idle, awaiting input.", "...checking system metrics...") reaching bubble/TTS unsanitized; empty/"..." dialogues spoken; self-intro + "garbage meat" repetition from persona-token defaults; flat TTS (one fixed rate/pitch for every emotion — animator emotion never reached the voice).

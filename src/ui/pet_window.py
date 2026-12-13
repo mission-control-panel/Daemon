@@ -906,6 +906,10 @@ class PetWindow(QWidget):
         self._ollama_manager = None
 
     def _make_llm_worker(self, **kw: Any) -> Any:
+        # Chat + autonomous triggers share the per-run opencode session
+        # (faster; owner decision 2026-12-13). Refill/summary/code-scan
+        # callers pass ephemeral=True to keep their own session.
+        ephemeral = kw.pop("ephemeral", False)
         if self._llm_provider == "ollama":
             from src.llm.ollama_worker import OllamaWorker
             kw.pop("session_id", None)
@@ -920,7 +924,7 @@ class PetWindow(QWidget):
             worker.tool_call_requested.connect(self._on_ollama_tool_call)
             return worker
         from src.llm.opencode_worker import OpencodeWorker
-        if not kw.get("is_autonomous", False):
+        if not ephemeral:
             manager = getattr(self, "_interactive_session_manager", None)
             if manager is not None:
                 kw["session_manager"] = manager
@@ -1022,6 +1026,7 @@ class PetWindow(QWidget):
             user_input="",
             prompt=prompt,
             is_autonomous=True,
+            ephemeral=True,
         )
         self._summary_worker.response_ready.connect(self._on_summary_ready)
         if on_complete is not None and hasattr(self._summary_worker, "error_occurred"):
@@ -1181,7 +1186,7 @@ class PetWindow(QWidget):
         )
         worker = self._make_llm_worker(
             prompt=prompt, session_id=None,
-            schema=CODE_ANALYSIS_SCHEMA, is_autonomous=True,
+            schema=CODE_ANALYSIS_SCHEMA, is_autonomous=True, ephemeral=True,
         )
         worker.response_ready.connect(self._on_code_analysis_result)
         worker.error.connect(self._on_code_analysis_error)
@@ -3440,7 +3445,7 @@ class PetWindow(QWidget):
                          window, self._current_apm)
             worker = self._make_llm_worker(
                 is_autonomous=True, session_id=None,
-                prompt=single_prompt,
+                prompt=single_prompt, ephemeral=True,
             )
             worker.response_ready.connect(lambda items: self._on_refill_result(items))
             worker.error_occurred.connect(lambda err: self._on_refill_error())

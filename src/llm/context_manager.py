@@ -151,7 +151,9 @@ class ContextManager:
             "Never narrate tool or skill use, never break character, "
             "no stage directions or speaker labels in dialogue, "
             "no self-introduction unless asked, and vary your wording "
-            "instead of repeating the same catchphrase every line."
+            "instead of repeating the same catchphrase every line. "
+            "Use nicknames sparingly — at most occasionally, never every line — "
+            "and do not introduce yourself unless asked your name."
         )
         return "\n".join(lines)
 
@@ -188,7 +190,9 @@ class ContextManager:
             "Never narrate tool or skill use, never break character, "
             "no stage directions or speaker labels in dialogue, "
             "no self-introduction unless asked, and vary your wording "
-            "instead of repeating the same catchphrase every line."
+            "instead of repeating the same catchphrase every line. "
+            "Use nicknames sparingly — at most occasionally, never every line — "
+            "and do not introduce yourself unless asked your name."
         )
         return "\n".join(lines)
 
@@ -231,7 +235,12 @@ class ContextManager:
             f"Respond with ONLY a JSON array — no preamble, no prose, no "
             f"markdown, no numbered list. Each item must be exactly: "
             f'{{"type": "<one of the types>", "dialogue": "<in-character line>", '
-            f'"thought": "<brief internal note>"}}.'
+            f'"thought": "<brief internal note>"}}. '
+            f"Never narrate tool or skill use, never break character, "
+            f"no stage directions or speaker labels in dialogue, "
+            f"vary your wording and sentence openings, do not introduce "
+            f"yourself unless asked your name, and use nicknames sparingly — "
+            f"at most occasionally, never every line."
         )
 
     def build_code_analysis_prompt(

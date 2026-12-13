@@ -202,8 +202,9 @@ class TestSessionReuse:
 
     @patch("src.llm.opencode_worker.OpencodeWorker")
     def test_make_llm_worker_chat_gets_manager_autonomous_does_not(self, worker_cls):
-        """Binding scope: only interactive chat workers receive the manager;
-        autonomous/refill workers must never share the chat session."""
+        """Owner decision 2026-12-13: chat AND autonomous triggers share the
+        per-run session; only explicit ephemeral workers (refill/summary/
+        code-scan) get their own session."""
         pw = MagicMock(spec=PetWindow)
         pw._llm_provider = "opencode"
         sentinel = object()
@@ -214,6 +215,10 @@ class TestSessionReuse:
 
         worker_cls.reset_mock()
         PetWindow._make_llm_worker(pw, prompt="hi", is_autonomous=True)
+        assert worker_cls.call_args[1].get("session_manager") is sentinel
+
+        worker_cls.reset_mock()
+        PetWindow._make_llm_worker(pw, prompt="hi", is_autonomous=True, ephemeral=True)
         assert "session_manager" not in worker_cls.call_args[1]
 
     def test_crash_hook_closes_session_manager(self, monkeypatch):

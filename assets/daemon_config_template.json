@@ -91,7 +91,7 @@
     "fsm_tick_ms": 33,
     "click_through_poll_ms": 50,
     "thought_pool_size": 20,
-    "thought_pool_threshold": 5,
+    "thought_pool_threshold": 2,
     "thought_pool_refill_count": 5,
     "pool_decay_interval_sec": 120,
     "pool_refill_periodic_sec": 600,
