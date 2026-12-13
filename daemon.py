@@ -200,9 +200,10 @@ def _rotate_crash_dump(crash_log: str | os.PathLike) -> None:
 def main() -> None:
     _ensure_ffmpeg_on_path()
     _rotate_crash_dump(_CRASH_LOG)
-    from src.config import load_config, flatten_config
+    from src.config import config_file_path, load_config, flatten_config
     import src.constants as constants
 
+    config_was_fresh = not config_file_path().exists()
     cfg = load_config(validate=False)
     from src.config import validate_config, MissingConfigurationError
     config_needs_setup = False
@@ -370,6 +371,11 @@ def main() -> None:
     _boot_marks["petwindow"] = time.monotonic()
     if config_needs_setup:
         QTimer.singleShot(0, window._open_settings)
+    else:
+        from src.ui.onboarding_wizard import should_show_onboarding
+
+        if should_show_onboarding(config_was_fresh):
+            QTimer.singleShot(0, window._open_onboarding)
 
     # ── MCP readiness gate ────────────────────────────────────────────────
     # Wait for the in-process MCP server (port 4097) to start listening, then

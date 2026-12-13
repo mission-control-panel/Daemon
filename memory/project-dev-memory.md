@@ -1,5 +1,11 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — Roadmap: onboarding wizard (branch task-60-onboarding-wizard)
+
+- `#58` FFmpeg bundling merged (`f64ecf3`); its CI hit a real regression (locator early-return broke the mocked decode test on ffmpeg-less CI) — fixed forward in `#59` (`30d3636`, bare-name fallback, CI green). Lesson recorded: verify CI checks exit before merging.
+- Onboarding: new `src/ui/onboarding_wizard.py` (`QWizard`: provider → consent tiers (Tier1 on, 2–3 off) → finish summary, same flat values dict as Settings so `PetWindow._save_settings` applies it). Auto-shows only on fresh-config first run (`daemon.py` records `config_was_fresh` before `load_config`; marker `data/onboarding_done` written on any exit) — existing installs never interrupted. Reopen anytime via context menu "Setup Wizard...". Added public `config.config_file_path()`.
+- Verification: wizard/menu/config/pet-window/docs tests pass; offscreen render checked (tofu font only, layout/buttons correct). Live first-run pop NOT RUN (would need a clean config dir).
+
 ## 2026-12-13 — Roadmap batch started: FFmpeg bundling (branch task-58-ffmpeg-bundle)
 
 - Owner approved FUTURE_TODOS §5 items + confirmed key rotation done ("1,2 done"). Pre-rewrite stashes dropped by agent (`git stash clear`); remaining local gitleaks hits are only harness `refs/agents/*/checkpoints/*` pins — left untouched deliberately.
