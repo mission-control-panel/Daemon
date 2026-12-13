@@ -2432,6 +2432,11 @@ class PetWindow(QWidget):
         if self._bubble_queue:
             self._show_bubble(self._bubble_queue.pop(0)[0])
 
+    def _current_emotion_name(self) -> str | None:
+        animator = getattr(self, "_animator", None)
+        emotion = getattr(animator, "current_emotion", None) if animator else None
+        return getattr(emotion, "name", None)
+
     def _show_bubble(self, text: str) -> None:
         busy = self._typewriter_active or self._bubble_timer_ms > 0
         # The 60s "..." placeholder and the 999999ms streaming sentinel are
@@ -2440,12 +2445,12 @@ class PetWindow(QWidget):
         if busy and not preemptible:
             if len(self._bubble_queue) >= BUBBLE_QUEUE_MAX_SIZE:
                 logger.debug("Bubble dropped because queue is full (chars=%d)", len(text))
-                self._tts.enqueue(text)
+                self._tts.enqueue(text, emotion=self._current_emotion_name())
                 self.update()
                 return
             import time as _time
             self._bubble_queue.append((text, _time.time()))
-            self._tts.enqueue(text)
+            self._tts.enqueue(text, emotion=self._current_emotion_name())
             self.update()
             return
         pages = self._paginate_text(text)
@@ -2459,7 +2464,7 @@ class PetWindow(QWidget):
             self._start_typewriter(text)
         logger.debug("Bubble queued (chars=%d, duration_ms=%d, pages=%d)",
                      len(text), self._bubble_duration(text), len(pages))
-        self._tts.enqueue(text)
+        self._tts.enqueue(text, emotion=self._current_emotion_name())
         self.update()
 
 
@@ -2721,6 +2726,14 @@ class PetWindow(QWidget):
         thought = _thought if isinstance(_thought, str) else ""
         _dialogue = item.get("dialogue", "")
         dialogue = _dialogue if isinstance(_dialogue, str) else ""
+        # Hygiene: strip speaker labels/stage directions; never speak agent
+        # meta-narration ("Using brainstorming to...") as Kenny.
+        from src.llm.response_parsing import clean_dialogue, is_meta_dialogue
+
+        dialogue = clean_dialogue(dialogue)
+        if dialogue and is_meta_dialogue(dialogue):
+            logger.debug("Dropped meta-narration dialogue: %.80s", dialogue)
+            dialogue = ""
         # Hard-cap bubble text to configured char limit (150 default)
         if len(dialogue) > BUBBLE_MAX_CHARS:
             dialogue = dialogue[:BUBBLE_MAX_CHARS - 3] + "..."

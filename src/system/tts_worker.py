@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import queue
+import re
 import subprocess
 import tempfile
 import threading
@@ -15,6 +16,38 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from src.system.ffmpeg_locator import find_ffmpeg
 
 logger = logging.getLogger(__name__)
+
+# Per-emotion delivery multipliers (rate, pitch) relative to configured base.
+# Kenny should *sound* the emotion the animator already computed — a flat
+# fixed rate/pitch for every line is what makes speech feel like a script read.
+EMOTION_PROSODY: dict[str, tuple[float, float]] = {
+    "MIRTH": (1.12, 1.10),
+    "ANGER": (1.08, 0.92),
+    "FEAR": (1.18, 1.18),
+    "DISGUST": (0.92, 0.95),
+    "PATHOS": (0.88, 0.94),
+    "DEVOTION": (0.98, 1.02),
+    "HEROISM": (1.05, 0.98),
+    "WONDER": (1.00, 1.08),
+    "TRANQUILITY": (0.90, 0.97),
+}
+
+_EMOJI_RE = re.compile(
+    "[\U0001F000-\U0001FAFF☀-➿←-⇿⌀-⏿⬀-⬿]"
+)
+_SPEAKER_RE = re.compile(r"(kenny|daemon|assistant|pet)\s*:\s*", re.IGNORECASE)
+
+
+def clean_speech_text(text: str) -> str:
+    """Strip markup/emoji/labels so TTS speaks words, not stage brackets."""
+    if not isinstance(text, str):
+        return ""
+    out = _SPEAKER_RE.sub("", text.strip(), count=1)
+    out = _EMOJI_RE.sub("", out)
+    out = re.sub(r"\*[^*\n]*\*", " ", out)
+    out = out.replace("#", " ").replace("`", " ")
+    out = re.sub(r"\s+", " ", out).strip()
+    return "" if out in ("", "...", "…") else out
 
 
 class TTSWorker(QThread):
@@ -80,16 +113,19 @@ class TTSWorker(QThread):
     def voice_id(self, value: str | None) -> None:
         self._voice_id = value
 
-    def enqueue(self, text: str) -> None:
+    def enqueue(self, text: str, emotion=None) -> None:
         if not self._enabled.is_set():
             logger.debug("TTS enqueue skipped: disabled")
             return
-        stripped = text.strip()
+        stripped = clean_speech_text(text)
         if not stripped:
             return
+        name = getattr(emotion, "name", emotion)
+        rate_mult, pitch_mult = EMOTION_PROSODY.get(name, (1.0, 1.0)) if isinstance(name, str) else (1.0, 1.0)
+        item = (stripped, rate_mult, pitch_mult)
         self._cancel.clear()
         try:
-            self._queue.put_nowait(stripped)
+            self._queue.put_nowait(item)
         except queue.Full:
             # Drop the oldest queued utterance to make room.
             try:
@@ -97,7 +133,7 @@ class TTSWorker(QThread):
             except queue.Empty:
                 pass
             try:
-                self._queue.put_nowait(stripped)
+                self._queue.put_nowait(item)
             except queue.Full:
                 logger.debug("TTS enqueue dropped: queue still full")
         logger.debug("TTS queued (chars=%d, queue=%d)", len(stripped), self._queue.qsize())
@@ -130,13 +166,15 @@ class TTSWorker(QThread):
         if not self._loop.is_closed():
             self._loop.close()
 
-    def _generate_voice(self, text: str) -> str | io.BytesIO | None:
+    def _generate_voice(self, text: str, rate_mult: float = 1.0, pitch_mult: float = 1.0) -> str | io.BytesIO | None:
         try:
             import edge_tts
             voice = self._voice_id or "en-US-GuyNeural"
-            rate_pct = int((self._rate - 150) / 150 * 100)
+            eff_rate = max(50, round(self._rate * rate_mult))
+            rate_pct = int((eff_rate - 150) / 150 * 100)
             rate_str = f"{rate_pct:+d}%"
-            semitones = 12 * math.log2(self._pitch) if self._pitch > 0 else 0
+            eff_pitch = self._pitch * pitch_mult
+            semitones = 12 * math.log2(eff_pitch) if eff_pitch > 0 else 0
             hz_offset = int(semitones * 8.33)
             pitch_str = f"{hz_offset:+d}Hz"
 
@@ -156,9 +194,9 @@ class TTSWorker(QThread):
 
         except Exception:
             logger.debug("edge-tts failed, falling back to pyttsx3")
-        return self._generate_pyttsx3(text)
+        return self._generate_pyttsx3(text, rate_mult)
 
-    def _generate_pyttsx3(self, text: str) -> str | None:
+    def _generate_pyttsx3(self, text: str, rate_mult: float = 1.0) -> str | None:
         fd, tmp = tempfile.mkstemp(suffix=".wav", prefix="daemon_tts_")
         os.close(fd)
         try:
@@ -174,7 +212,7 @@ class TTSWorker(QThread):
                 else:
                     vid = voices[1].id if len(voices) > 1 else voices[0].id
                 engine.setProperty("voice", vid)
-            engine.setProperty("rate", self._rate)
+            engine.setProperty("rate", max(50, round(self._rate * rate_mult)))
             engine.setProperty("volume", self._volume)
             engine.save_to_file(text, tmp)
             engine.runAndWait()
@@ -189,11 +227,11 @@ class TTSWorker(QThread):
             return None
 
     def _apply_pitch_filter(
-        self, audio_source: str | io.BytesIO
+        self, audio_source: str | io.BytesIO, pitch_mult: float = 1.0
     ) -> tuple[bytes, int, int, int] | None:
         if isinstance(audio_source, io.BytesIO):
             return self._decode_mp3_with_ffmpeg(audio_source)
-        return self._apply_pitch_filter_wave(audio_source)
+        return self._apply_pitch_filter_wave(audio_source, pitch_mult)
 
     def _decode_mp3_with_ffmpeg(
         self, audio_source: io.BytesIO
@@ -235,7 +273,7 @@ class TTSWorker(QThread):
             logger.warning("FFmpeg MP3 decode failed: %s", e)
             return None
 
-    def _apply_pitch_filter_wave(self, audio_path: str) -> tuple[bytes, int, int, int] | None:
+    def _apply_pitch_filter_wave(self, audio_path: str, pitch_mult: float = 1.0) -> tuple[bytes, int, int, int] | None:
         """Fallback pitch shift using only stdlib wave module.
 
         Returns the raw frames with the *pitched* playback rate; returning
@@ -249,7 +287,7 @@ class TTSWorker(QThread):
                 sw = w.getsampwidth()
                 orig_rate = w.getframerate()
                 frames = w.readframes(w.getnframes())
-            return frames, int(orig_rate * self._pitch), nch, sw
+            return frames, int(orig_rate * self._pitch * pitch_mult), nch, sw
         except Exception as e:
             logger.warning("wave pitch shift failed: %s", e)
             return None
@@ -273,23 +311,27 @@ class TTSWorker(QThread):
 
         while not self._shutdown.is_set():
             try:
-                text = self._queue.get(timeout=1)
+                item = self._queue.get(timeout=1)
             except queue.Empty:
                 continue
+            if isinstance(item, tuple):
+                text, rate_mult, pitch_mult = item
+            else:  # legacy plain-string items (tests/direct puts)
+                text, rate_mult, pitch_mult = item, 1.0, 1.0
 
             self.speaking_started.emit()
             logger.debug("TTS processing utterance (chars=%d)", len(text))
 
             try:
-                self._process_utterance(text)
+                self._process_utterance(text, rate_mult, pitch_mult)
             except Exception as e:
                 logger.warning("TTS utterance failed: %s", e)
 
             self.speaking_finished.emit()
 
-    def _process_utterance(self, text: str) -> None:
+    def _process_utterance(self, text: str, rate_mult: float = 1.0, pitch_mult: float = 1.0) -> None:
         temp_files: list[str] = []
-        audio_source = self._generate_voice(text)
+        audio_source = self._generate_voice(text, rate_mult, pitch_mult)
         if audio_source is None:
             logger.warning("TTS generated no audio")
             return
@@ -304,18 +346,18 @@ class TTSWorker(QThread):
                     pass
             return
 
-        result = self._apply_pitch_filter(audio_source)
+        result = self._apply_pitch_filter(audio_source, pitch_mult)
 
         if result is None and isinstance(audio_source, io.BytesIO):
-            audio_source = self._generate_pyttsx3(text)
+            audio_source = self._generate_pyttsx3(text, rate_mult)
             if audio_source:
                 temp_files.append(audio_source)
-                result = self._apply_pitch_filter(audio_source)
+                result = self._apply_pitch_filter(audio_source, pitch_mult)
         elif result is None and isinstance(audio_source, str) and audio_source.endswith(".mp3"):
-            audio_source = self._generate_pyttsx3(text)
+            audio_source = self._generate_pyttsx3(text, rate_mult)
             if audio_source:
                 temp_files.append(audio_source)
-                result = self._apply_pitch_filter(audio_source)
+                result = self._apply_pitch_filter(audio_source, pitch_mult)
         # else: str source stays in temp_files; tracked cleanup below removes it.
 
         if result is None:
