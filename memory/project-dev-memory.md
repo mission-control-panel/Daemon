@@ -1,5 +1,10 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — Audit fixes Task 2: MCP/LLM (branch task-65-audit-fixes, items 7,8,12,13)
+
+- MCP memory reads (`get_memory`/`query_memory`/`get_diary`/`read_file`) gated behind new `consent.allow_memory_read` (template default false, fail-closed `.get(key, False)`; config.py flat↔nested mappings added); `read_file`/`list_directory` deny `daemon_config.json` and `daemon_brain*` by name (brain+diary share that one path). Negative `query_memory` limit clamped to 0, `get_memory` capped at 8000 chars, git diff calls `timeout=10`. SSE read timeout `(2,30)`; `extract_dialogue_stream` decodes via `json.loads` (no more `unicode_escape` mojibake). MCP schema empty-cache failure timestamped, retried after 30s via injectable clock (successful cache still `force_refresh`-only).
+- Verification: per-item RED→GREEN; full suite 1127 passed, 2 skipped in 31.10s. Commits `677627b`, `1cedb11`, `8f9ecf9`, `a90cf26`. Report: `.superpowers/sdd/TODO/task-2-report.md`. NOT RUN: live MCP/LLM run, packaged build/smoke (live instance untouched). No Settings UI toggle for `allow_memory_read` — flip it in `data/daemon_config.json` manually (existing live file lacks the key → memory-read tools denied until set).
+
 ## 2026-12-13 — Audit fixes Task 1: UI core (branch task-65-audit-fixes, items 1,2,3,5,15,16,17,18)
 
 - Force Sleep reaches FSM (`FSMContext.forced_sleep`, idle reset on toggle-off); jump/dash/float offsets absolute from first-sight origin (was accumulating ~617px); pet scale now `painter.scale(ctx.scale)` with scale=pet_scale only, DPR dropped from hit/click/FSM rects, hit rect centered via `_pet_rect()` (painter scales about center); dead squash/takeoff/prepare/title blocks + elapsed plumbing deleted (super-jump 150ms delay logic kept, `_last_land_time` guard kept); thought-log rotation binary; PERIMETER sleeps before perimeter-stay; wipe calls `_refresh_rag_records()`; health timer repeats 10s, MCP probe timeout 0.5s; ghost-summary `error_occurred` wired to quit completion (`_finalize_quit` double-guarded).
