@@ -21,6 +21,7 @@ class _Signals(QObject):
     wipe_memory = pyqtSignal()
     observability_requested = pyqtSignal(str)
     talk_requested = pyqtSignal()
+    setup_wizard = pyqtSignal()
 
 
 class PetContextMenu(QMenu):
@@ -42,6 +43,7 @@ class PetContextMenu(QMenu):
         self._mute_action.setCheckable(True)
 
         self.addAction(make_icon("gear"), "Settings...", self.signals.settings_requested.emit)
+        self.addAction(make_icon("person"), "Setup Wizard...", self.signals.setup_wizard.emit)
 
         self.addSeparator()
 

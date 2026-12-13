@@ -373,6 +373,11 @@ NESTED_TO_FLAT = {
 # Keep _CONFIG_PATH for test compatibility
 _CONFIG_PATH = CONFIG_PATH
 
+
+def config_file_path():
+    """Resolved daemon_config.json path (source tree or %LOCALAPPDATA% packaged)."""
+    return _CONFIG_PATH
+
 # Convenience reference for the default opencode serve URL
 DEFAULT_SERVER_URL: str = "http://127.0.0.1:4096"
 

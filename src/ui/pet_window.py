@@ -224,6 +224,7 @@ class PetWindow(QWidget):
         self._context_menu.signals.wipe_memory.connect(self._on_wipe_memory)
         self._context_menu.signals.observability_requested.connect(self._open_observability_url)
         self._context_menu.signals.talk_requested.connect(self._on_talk_requested)
+        self._context_menu.signals.setup_wizard.connect(self._open_onboarding)
 
         self._apm_worker = APMWorker()
         self._apm_worker.apm_updated.connect(self._on_apm_updated)
@@ -1247,6 +1248,14 @@ class PetWindow(QWidget):
                 response.close()
         except RuntimeError:
             pass
+
+    def _open_onboarding(self) -> None:
+        from .onboarding_wizard import OnboardingWizard, mark_onboarding_done
+
+        wizard = OnboardingWizard(parent=self)
+        if wizard.exec() == QDialog.DialogCode.Accepted:
+            self._save_settings(wizard.get_values())
+        mark_onboarding_done()
 
     def _open_settings(self) -> None:
         from .settings_dialog import SettingsDialog
