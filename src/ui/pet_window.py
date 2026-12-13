@@ -594,7 +594,14 @@ class PetWindow(QWidget):
             r = get_window_rect(int(self.winId()))
             if r:
                 s = self._scale if hasattr(self, '_scale') and self._scale > 0 else 1.0
-                return (int(r[0]/s), int(r[1]/s), int(r[2]/s), int(r[3]/s))
+                # _pet_x/_pet_y are LOCAL (union-origin-relative): convert the
+                # global logical rect into that space, or every perch/fall
+                # comparison breaks when the union origin isn't (0, 0).
+                origin = getattr(self, "_union_origin", None)
+                ox = origin.x() if origin is not None else self.geometry().left()
+                oy = origin.y() if origin is not None else self.geometry().top()
+                return (int(r[0]/s) - ox, int(r[1]/s) - oy,
+                        int(r[2]/s) - ox, int(r[3]/s) - oy)
         except Exception:
             pass
         return None

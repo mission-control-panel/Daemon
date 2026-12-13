@@ -113,6 +113,20 @@ def test_perimeter_clamps_to_union_not_primary(safe_pet_window):
     assert win._perimeter_edge == "right"
 
 
+def test_logical_window_rect_is_local_to_union(safe_pet_window):
+    """_get_logical_window_rect must return LOCAL coords (union-origin-relative),
+    matching _pet_x/_pet_y, not global logical coords."""
+    from PyQt6.QtCore import QPoint
+    win = safe_pet_window
+    win._union_origin = QPoint(-1920, 0)
+    win._scale = 1.0
+    # Foreground window physically on the left monitor: global (-1500,100)-(-500,600)
+    with patch("src.system.active_window.get_window_rect",
+               return_value=(-1500, 100, -500, 600)):
+        rect = win._get_logical_window_rect()
+    assert rect == (420, 100, 1420, 600)
+
+
 def test_input_field_x_clamps_to_union(safe_pet_window):
     win = safe_pet_window
     win._screen_rect = QRect(0, 0, 4480, 1440)
