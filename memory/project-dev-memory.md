@@ -1,5 +1,13 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — Roadmap: Inno Setup installer (branch task-62-inno-installer)
+
+- `#60` onboarding merged (`2cfdaf1`); `#61` auto-updater merged (`5580afb`). Owner confirmed key rotation done ("1,2 done"); pre-rewrite stashes dropped by agent (remaining local gitleaks hits only in harness `refs/agents/*` checkpoint refs, left untouched).
+- Installer: `installer/daemon_setup.iss` (per-user `{localappdata}\Daemon`, `PrivilegesRequired=lowest`, desktop/start-menu shortcuts, optional HKCU Run startup task, `CloseApplications`, data outside `{app}` retained on uninstall) + `installer/build-installer.ps1` (builds app if missing, finds ISCC incl. `%LOCALAPPDATA%\Programs\Inno Setup 6` from winget per-user install). Inno Setup 6.7.3 installed via winget by agent.
+- `build.ps1` staging fixed: shared-DLL `bin/` (220MB) now detected via `avcodec*.dll` presence and replaced with static essentials `ffmpeg.exe` (105MB) — installer 206MB→115MB.
+- Verification: script tests pass; ISCC compile exit 0; silent install to temp dir exit 0; installed exe packaged-smoke PASS; silent uninstall exit 0 (exe removed). `dist-installer/` gitignored.
+- Found: orphaned daemon-spawned `opencode serve` (cwd in `dist\Daemon\_internal`) locked dist/ across rebuilds — killed by PID/cmdline match; harness serves untouched.
+
 ## 2026-12-13 — Roadmap: auto-updater (branch task-61-auto-updater)
 
 - New `src/system/auto_updater.py`: `APP_VERSION="0.1.0"`, checks `releases/latest` on `mission-control-panel/Daemon`, prefers `.exe` asset over `.zip`, fail-soft `None` on any error; streamed `download_update`. Manual-only via context menu "Check for Updates" → background thread → bubble/`QMessageBox` → install (exe: launch installer + quit; zip: extract + instruct). No boot-time network check.

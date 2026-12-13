@@ -8,7 +8,12 @@ Write-Host "Building Daemon executable..."
 # ~31MB exe); falls back to copying ffmpeg + sibling DLLs from PATH
 # (shared builds are ~220MB -- only used when download is unavailable).
 $binDir = Join-Path $PSScriptRoot 'bin'
-if (-not (Test-Path (Join-Path $binDir 'ffmpeg.exe'))) {
+# Restage when bin/ holds a shared-DLL copy (avcodec*.dll present, ~220MB):
+# a lone static ffmpeg.exe is the only acceptable staged state.
+$needsStage = (-not (Test-Path (Join-Path $binDir 'ffmpeg.exe'))) -or
+              (Get-ChildItem $binDir -Filter 'avcodec*.dll' -ErrorAction SilentlyContinue)
+if ($needsStage) {
+    if (Test-Path $binDir) { Remove-Item $binDir -Recurse -Force }
     New-Item -ItemType Directory -Force $binDir | Out-Null
     $staged = $false
     try {
