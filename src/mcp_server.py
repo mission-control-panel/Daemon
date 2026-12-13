@@ -627,6 +627,8 @@ def _handle_get_memory(server_thread) -> dict:
         else:
             lines = [f"{k}: {v}" for k, v in facts.items()]
             text = "Memory facts:\n" + "\n".join(lines)
+    if len(text) > 8000:
+        text = text[:8000] + "\n...[truncated]"
     logger.debug("MCP get_memory -> %d chars", len(text))
     return {"content": [{"type": "text", "text": text}]}
 def _handle_get_diary(server_thread, limit: int) -> dict:
@@ -736,13 +738,13 @@ def _handle_get_recent_git_diff(server_thread) -> dict:
     import subprocess
     try:
         # First try to get staged diff
-        diff = subprocess.check_output(["git", "diff", "--cached"], stderr=subprocess.STDOUT, text=True).strip()
+        diff = subprocess.check_output(["git", "diff", "--cached"], stderr=subprocess.STDOUT, text=True, timeout=10).strip()
         if not diff:
             # If empty, try un-staged diff
-            diff = subprocess.check_output(["git", "diff"], stderr=subprocess.STDOUT, text=True).strip()
+            diff = subprocess.check_output(["git", "diff"], stderr=subprocess.STDOUT, text=True, timeout=10).strip()
         if not diff:
             # If still empty, get last commit diff
-            diff = subprocess.check_output(["git", "show", "--stat", "-p", "HEAD"], stderr=subprocess.STDOUT, text=True).strip()
+            diff = subprocess.check_output(["git", "show", "--stat", "-p", "HEAD"], stderr=subprocess.STDOUT, text=True, timeout=10).strip()
         # Truncate if too long
         if len(diff) > 4000:
             diff = diff[:4000] + "\n...[truncated]"
@@ -786,7 +788,7 @@ def _handle_query_memory(server_thread, type: str, keyword: str, limit: int) -> 
         return {"content": [{"type": "text", "text": err}]}
     store_type = type
     keyword = keyword.lower() if keyword else ""
-    limit = min(int(limit), 50)
+    limit = max(0, min(int(limit), 50))
 
     backend_map = {
         "memory": server_thread._memory,

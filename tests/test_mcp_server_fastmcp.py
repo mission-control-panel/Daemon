@@ -529,6 +529,29 @@ class TestMemoryReadConsentAndDenyList:
         text = self._text(_handle_read_file(self._thread({}), "note.txt", None, None))
         assert "blocked" in text
 
+    def test_query_memory_negative_limit_returns_empty(self):
+        t = self._thread({"allow_memory_read": True})
+        t._memory.get_all.return_value = {"a": "1", "b": "2", "c": "3"}
+        result = _handle_query_memory(t, "memory", None, -1)
+        assert json.loads(self._text(result)) == []
+        result = _handle_query_memory(t, "memory", None, 0)
+        assert json.loads(self._text(result)) == []
+
+    def test_get_memory_output_capped(self):
+        t = self._thread({"allow_memory_read": True})
+        t._memory.get_all.return_value = {"big": "x" * 20000}
+        text = self._text(_handle_get_memory(t))
+        assert len(text) <= 8020
+        assert "truncated" in text
+
+    def test_git_diff_calls_pass_timeout(self):
+        t = self._thread({"allow_memory_read": True})
+        with patch("subprocess.check_output", side_effect=["", "", "lastdiff"]) as co:
+            result = _handle_get_recent_git_diff(t)
+        assert co.call_count == 3
+        assert all(c.kwargs.get("timeout") == 10 for c in co.call_args_list)
+        assert "lastdiff" in self._text(result)
+
     def test_list_directory_omits_denied_names(self, tmp_path, monkeypatch):
         monkeypatch.setattr(
             "src.mcp_server._validate_mcp_path",
