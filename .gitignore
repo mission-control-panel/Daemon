@@ -69,3 +69,4 @@ graphify-out/
 
 # Staged by build.ps1 (ffmpeg + DLLs), never committed
 bin/
+dist-installer/
