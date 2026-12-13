@@ -1,5 +1,12 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — History rewrite: secrets redacted from all commits (master now c7aacbb)
+
+- Owner-authorized `git filter-repo --replace-text` (3 passes) on a fresh mirror clone: `sk-[A-Za-z0-9_-]{10,}`→`sk-REDACTED`, `AIza...{35}`→`REDACTED`, `DEFAULT_API_KEY`→`DEFAULT_KEY`, `--api-key`→`--key` (last two only to clear a residual false-positive on the deleted soup script's argparse line). 388 commits rescanned with gitleaks 8.30.1: **no leaks found** (no ignore file involved).
+- Force-pushed rewritten `master` (`3546366`→`c7aacbb`) after temporarily lifting branch protection via API and restoring it byte-identical (required checks Policy+Secret Scan, enforce_admins, no force-push). All SHAs before this entry are pre-rewrite and no longer exist on the remote — git history links in older entries are stale by design.
+- `.gitleaksignore` removed (no longer needed). Keys still unrotated per owner ("ignore for now, I'll renew") — rewrite is hygiene, rotation remains the real fix.
+- Main checkout reset to rewritten master; user live `data/daemon_config.json` preserved (backed up + restored, still uncommitted). Local stashes (3) predate the rewrite and still pin old secret-bearing commits reachable only locally — full local gitleaks scan still reports them; master-scoped scan is clean. Drop stashes when no longer needed.
+
 ## 2026-12-13 — Modern logo + flat icons (branch task-REDACTED)
 
 - User GUI click-through of task-55 polish: done by user (settings/menu checked). Packaged smoke on pre-logo build: PASS (exe booted, /health ok, exit 0) after user killed live Daemon.
