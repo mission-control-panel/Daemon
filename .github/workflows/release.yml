@@ -1,9 +1,11 @@
 name: Release
 
 # Tag a release: git tag v0.1.0 && git push origin v0.1.0
-# Builds the packaged exe (incl. bundled ffmpeg via build.ps1) and attaches
-# Daemon-<tag>-windows.zip to a GitHub Release. The in-app updater
-# (src/system/auto_updater.py) reads the latest release assets.
+# Pipeline: test -> build (packaged exe + bundled ffmpeg assert + smoke +
+# Inno installer) -> publish. A broken commit never publishes: the publish
+# job needs both the test suite and the packaged smoke to pass first.
+# The in-app updater (src/system/auto_updater.py) reads the latest release
+# assets and prefers the .exe installer over the .zip.
 on:
   push:
     tags:
@@ -13,8 +15,24 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build and publish release
+  test:
+    name: Full suite (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Install dependencies
+        run: py -m pip install -r requirements.txt
+      - name: Run test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: py -m pytest tests/ -q
+
+  build:
+    name: Build packaged app + installer
+    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,15 +43,46 @@ jobs:
         run: py -m pip install -r requirements.txt
       - name: Build packaged exe (stages bundled ffmpeg)
         run: powershell -ExecutionPolicy Bypass -File build.ps1
+      - name: Assert bundled ffmpeg present
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'dist\Daemon\_internal\bin\ffmpeg.exe')) {
+            throw 'bundled ffmpeg missing from packaged build (dist\Daemon\_internal\bin\ffmpeg.exe)'
+          }
+      - name: Smoke-test packaged exe
+        run: powershell -ExecutionPolicy Bypass -File scripts/smoke_packed.ps1
       - name: Zip packaged app
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
           Compress-Archive -Path 'dist/Daemon/*' -DestinationPath "Daemon-$tag-windows.zip"
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build installer
+        run: powershell -ExecutionPolicy Bypass -File installer/build-installer.ps1
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: |
+            Daemon-*-windows.zip
+            dist-installer/*.exe
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
       - name: Create GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          gh release create $tag "Daemon-$tag-windows.zip" --title "Daemon $tag" --generate-notes
+          $zip = "Daemon-$tag-windows.zip"
+          $installer = (Get-ChildItem -Recurse -Filter '*.exe' -ErrorAction Stop | Select-Object -First 1).FullName
+          gh release create $tag $zip $installer --title "Daemon $tag" --generate-notes
