@@ -75,6 +75,27 @@ from src.autonomy import AutonomousResponseManager, BehaviorController
 logger = logging.getLogger(__name__)
 
 
+def union_rect(rects) -> QRect:
+    """Bounding union of QRects or (x, y, w, h) tuples; empty QRect if none.
+
+    Pure (no QApplication state) so multi-monitor layouts — including a
+    monitor left of the primary at negative global x — unit-test headlessly.
+    """
+    out = QRect()
+    for r in rects:
+        q = r if isinstance(r, QRect) else QRect(*r)
+        out = q if out.isEmpty() else out.united(q)
+    return out
+
+
+def _union_of_screens(available: bool = True) -> QRect:
+    rects = [
+        s.availableGeometry() if available else s.geometry()
+        for s in QApplication.screens()
+    ]
+    return union_rect(rects)
+
+
 def _app_icon() -> QIcon:
     """Daemon logo (assets/daemon.ico; bundled as datas, same layout frozen)."""
     path = Path(__file__).resolve().parent.parent.parent / "assets" / "daemon.ico"
@@ -120,9 +141,8 @@ class PetWindow(QWidget):
         self._window_rect_cache_tick = 0
         self._WINDOW_RECT_CACHE_TICKS = 10
 
-        self._screen_rect = QApplication.primaryScreen().availableGeometry()
-        QApplication.primaryScreen().geometryChanged.connect(self._on_screen_geometry_changed)
-        QApplication.primaryScreen().availableGeometryChanged.connect(self._on_screen_geometry_changed)
+        self._refresh_screen_rect()
+        self._connect_screen_signals()
 
         from src.config import load_config, session_get, DEFAULT_SERVER_URL
         self._config = load_config(validate=False)
@@ -479,9 +499,12 @@ class PetWindow(QWidget):
             Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        # Set window to cover the entire screen so the pet can move anywhere
-        screen = QApplication.primaryScreen().geometry()
-        self.setGeometry(screen)
+        # Cover the union of all screens so the pet can roam every monitor.
+        union = _union_of_screens(available=False)
+        if union.isEmpty():
+            union = QApplication.primaryScreen().geometry()
+        self._union_origin = union.topLeft()
+        self.setGeometry(union)
         self.show()
 
     def showEvent(self, event) -> None:
@@ -506,8 +529,60 @@ class PetWindow(QWidget):
             rect = rect.united(QRect(input_tl, input_br))
         return rect
 
-    def _on_screen_geometry_changed(self, *_) -> None:
-        self._screen_rect = QApplication.primaryScreen().availableGeometry()
+    def _local_screen_rect(self) -> QRect:
+        """Union available rect in LOCAL window coords (origin at window top-left)."""
+        sr = getattr(self, "_screen_rect", None)
+        if sr is not None:
+            return sr
+        return QRect(0, 0, self.width(), self.height())
+
+    def _connect_screen_signals(self) -> None:
+        # Qt6 exposes screenAdded/screenRemoved/primaryScreenChanged on
+        # QApplication (no screensChanged); per-screen geometry signals
+        # cover resolution/taskbar changes on a stable monitor set.
+        if getattr(self, "_screen_signals_connected", False):
+            return
+        self._screen_signals_connected = True
+        app = QApplication.instance()
+        if app is not None:
+            app.screenAdded.connect(self._on_screen_geometry_changed)
+            app.screenRemoved.connect(self._on_screen_geometry_changed)
+            app.primaryScreenChanged.connect(self._on_screen_geometry_changed)
+        for s in QApplication.screens():
+            s.geometryChanged.connect(self._on_screen_geometry_changed)
+            s.availableGeometryChanged.connect(self._on_screen_geometry_changed)
+
+    def _refresh_screen_rect(self) -> None:
+        """Recompute union geometry; resize window; keep pet's global spot.
+
+        _screen_rect stays LOCAL (0,0,w,h) because _pet_x/_pet_y are local:
+        the old primary-only rect only worked because the primary sat at
+        global (0,0). Per-screen DPR mismatch (mixed-DPI monitors) is an
+        accepted v1 limitation — _scale still follows the primary screen.
+        """
+        geom = _union_of_screens(available=False)
+        avail = _union_of_screens(available=True)
+        if geom.isEmpty() or avail.isEmpty():
+            return
+        old_origin = getattr(self, "_union_origin", geom.topLeft())
+        if self.geometry() != geom:
+            self.setGeometry(geom)
+        self._union_origin = geom.topLeft()
+        self._screen_rect = QRect(0, 0, avail.width(), avail.height())
+        if hasattr(self, "_pet_x"):
+            # Window origin moved: shift local pet pos so global pos is stable.
+            self._pet_x += old_origin.x() - geom.left()
+            self._pet_y += old_origin.y() - geom.top()
+            sr = self._screen_rect
+            self._pet_x = max(sr.left(), min(self._pet_x, sr.left() + sr.width() - PET_WIDTH))
+            self._pet_y = max(sr.top(), min(self._pet_y, sr.top() + sr.height() - PET_HEIGHT))
+
+    def _on_screen_geometry_changed(self, *args) -> None:
+        for a in args:  # newly added screen: hook its geometry signals too
+            if hasattr(a, "geometryChanged"):
+                a.geometryChanged.connect(self._on_screen_geometry_changed)
+                a.availableGeometryChanged.connect(self._on_screen_geometry_changed)
+        self._refresh_screen_rect()
 
     def _compute_ground_y(self) -> int:
         screen = self._screen_rect
@@ -1066,9 +1141,9 @@ class PetWindow(QWidget):
 
     def _compute_input_field_x(self) -> int:
         from src.constants import PET_WIDTH, INPUT_WIDTH
-        screen_w = self.screen().availableGeometry().width()
+        sr = self._local_screen_rect()
         raw_x = int(self._pet_x) + PET_WIDTH // 2 - INPUT_WIDTH // 2
-        return max(0, min(raw_x, screen_w - INPUT_WIDTH))
+        return max(sr.left(), min(raw_x, sr.left() + sr.width() - INPUT_WIDTH))
 
     def _on_coding_scan(self, event) -> None:
         if not self._mode_manager.is_coding_mode():
@@ -1688,9 +1763,10 @@ class PetWindow(QWidget):
             if self._wander_timer_remaining <= 0:
                 wander_due = True
                 self._wander_timer_remaining = random.randint(15000, 45000)
+                _sr = self._local_screen_rect()
                 self._wander_target_x = random.randint(
-                    0,
-                    QApplication.primaryScreen().availableGeometry().width() - PET_WIDTH
+                    _sr.left(),
+                    max(_sr.left(), _sr.left() + _sr.width() - PET_WIDTH)
                 )
                 self._wander_direction = 1 if self._wander_target_x > self._pet_x else -1
 
@@ -1808,7 +1884,7 @@ class PetWindow(QWidget):
             self._fall_velocity = 0.0
 
     def _tick_perimeter(self, speed_multiplier: float = 1.0) -> None:
-        scr = QApplication.primaryScreen().availableGeometry()
+        scr = self._local_screen_rect()
         edge = self._perimeter_edge
         facing = self._perimeter_facing
         speed = int(WANDER_SPEED_PX * self._pet_speed_multiplier * speed_multiplier)
@@ -1821,8 +1897,8 @@ class PetWindow(QWidget):
                 self._perimeter_edge = "right"
                 self._perimeter_facing = "up"
                 self._maybe_fall_off_edge(scr)
-            elif self._pet_x <= 0:
-                self._pet_x = 0
+            elif self._pet_x <= scr.left():
+                self._pet_x = scr.left()
                 self._perimeter_edge = "left"
                 self._perimeter_facing = "up"
                 self._maybe_fall_off_edge(scr)
@@ -1830,8 +1906,8 @@ class PetWindow(QWidget):
         elif edge == "right":
             dy = -speed if facing == "up" else speed
             self._pet_y += dy
-            if self._pet_y <= 0:
-                self._pet_y = 0
+            if self._pet_y <= scr.top():
+                self._pet_y = scr.top()
                 self._perimeter_edge = "top"
                 self._perimeter_facing = "left"
                 self._maybe_fall_off_edge(scr)
@@ -1849,8 +1925,8 @@ class PetWindow(QWidget):
                 self._perimeter_edge = "right"
                 self._perimeter_facing = "down"
                 self._maybe_fall_off_edge(scr)
-            elif self._pet_x <= 0:
-                self._pet_x = 0
+            elif self._pet_x <= scr.left():
+                self._pet_x = scr.left()
                 self._perimeter_edge = "left"
                 self._perimeter_facing = "down"
                 self._maybe_fall_off_edge(scr)
@@ -1858,8 +1934,8 @@ class PetWindow(QWidget):
         elif edge == "left":
             dy = -speed if facing == "up" else speed
             self._pet_y += dy
-            if self._pet_y <= 0:
-                self._pet_y = 0
+            if self._pet_y <= scr.top():
+                self._pet_y = scr.top()
                 self._perimeter_edge = "top"
                 self._perimeter_facing = "right"
                 self._maybe_fall_off_edge(scr)
@@ -1909,7 +1985,7 @@ class PetWindow(QWidget):
             new_pos = local - self._drag_offset
             self._pet_x = new_pos.x()
             self._pet_y = new_pos.y()
-            screen_geom = self.screen().availableGeometry()
+            screen_geom = self._local_screen_rect()
             # Clamp the scaled (painted) rect on-screen, not just _pet_x/_pet_y.
             rect = self._pet_rect()
             if rect.left() < screen_geom.left():
@@ -1921,8 +1997,8 @@ class PetWindow(QWidget):
                 self._pet_y += screen_geom.top() - rect.top()
             elif rect.bottom() > screen_geom.bottom():
                 self._pet_y -= rect.bottom() - screen_geom.bottom()
-            self._pet_x = max(0, min(self._pet_x, screen_geom.width() - PET_WIDTH))
-            self._pet_y = max(0, min(self._pet_y, screen_geom.height() - PET_HEIGHT))
+            self._pet_x = max(screen_geom.left(), min(self._pet_x, screen_geom.left() + screen_geom.width() - PET_WIDTH))
+            self._pet_y = max(screen_geom.top(), min(self._pet_y, screen_geom.top() + screen_geom.height() - PET_HEIGHT))
             self.update()
 
     def mouseReleaseEvent(self, event) -> None:
@@ -1997,8 +2073,7 @@ class PetWindow(QWidget):
     def _show_input_field(self) -> None:
         field_x = self._compute_input_field_x()
         field_y = self._pet_y - INPUT_HEIGHT - INPUT_Y_OFFSET
-        screen_geom = self.screen().availableGeometry()
-        field_y = max(0, field_y)
+        field_y = max(self._local_screen_rect().top(), field_y)
         logger.debug("Input field displayed")
         self._input_field.move(int(field_x), int(field_y))
         self._input_field.clear()
@@ -3161,9 +3236,9 @@ class PetWindow(QWidget):
                 # At midpoint (opacity ≈ 0), reposition once
                 if t >= 350 and not action._position_applied:
                     action._position_applied = True
-                    screen = self.screen().availableGeometry()
-                    rx = random.randint(0, max(0, screen.width() - self._pet_width))
-                    ry = random.randint(0, max(0, screen.height() - self._pet_height))
+                    screen = self._local_screen_rect()
+                    rx = random.randint(screen.left(), max(screen.left(), screen.left() + screen.width() - self._pet_width))
+                    ry = random.randint(screen.top(), max(screen.top(), screen.top() + screen.height() - self._pet_height))
                     self._pet_x = rx
                     self._pet_y = ry
 
