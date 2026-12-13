@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+import glob as _glob
 import os
 
 from PyInstaller.utils.hooks import collect_all
@@ -8,6 +9,15 @@ from PyInstaller.utils.hooks import collect_all
 # contrib hook missed them on CI (release run 49127450251: "DLL load failed
 # while importing _rust"). Collect the whole package explicitly.
 _crypto_datas, _crypto_binaries, _crypto_hidden = collect_all('cryptography')
+# cryptography >=51 keeps OpenSSL DLLs in the sibling cryptography.libs/
+# dir (auditwheel), outside the package collect_all scans; add them too.
+try:
+    import cryptography as _crypto_pkg
+    _libs_dir = os.path.join(os.path.dirname(os.path.dirname(_crypto_pkg.__file__)), 'cryptography.libs')
+    for _dll in _glob.glob(os.path.join(_libs_dir, '*.dll')):
+        _crypto_binaries.append((_dll, '.'))
+except Exception:
+    pass
 
 _datas = [('assets', 'assets'), ('src', 'src'), ('data/brain_schema.json', 'data'),
           ('.opencode/opencode.json', '.opencode'),

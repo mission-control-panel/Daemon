@@ -17,6 +17,7 @@ python-dotenv>=1.0.0
 # mcp 2.x: FastMCP renamed to MCPServer (mcp.server.mcpserver); src/mcp_server.py
 # migrated 2026-12-13 (U1 spike: tool/custom_route/sse_app surface preserved).
 mcp>=2.3.0,<3.0.0
+cryptography==50.0.0   # pinned: 51.x OpenSSL DLL layout breaks PyInstaller collection (release CI _rust load failure); 50.0.0 proven in packaged builds
 uvicorn>=0.30.0          # MCPServer SSE app + direct import in mcp_server.py
 requests>=2.31.0
 
