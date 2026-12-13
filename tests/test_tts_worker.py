@@ -28,7 +28,7 @@ class TestTTSWorker:
     def test_enqueue_adds_to_queue(self):
         worker = TTSWorker()
         worker.enqueue("hello")
-        assert worker._queue.get_nowait() == "hello"
+        assert worker._queue.get_nowait() == ("hello", 1.0, 1.0)
 
     def test_enqueue_beyond_capacity_drops_oldest(self):
         worker = TTSWorker()
@@ -37,7 +37,7 @@ class TestTTSWorker:
             worker.enqueue(f"utt-{i}")
         assert worker._queue.qsize() == 3
         drained = [worker._queue.get_nowait() for _ in range(3)]
-        assert drained == ["utt-3", "utt-4", "utt-5"]
+        assert [item[0] for item in drained] == ["utt-3", "utt-4", "utt-5"]
 
     def test_enqueue_ignores_empty_text(self):
         worker = TTSWorker()
@@ -52,7 +52,7 @@ class TestTTSWorker:
         assert worker._queue.empty()
         worker.set_enabled(True)
         worker.enqueue("world")
-        assert worker._queue.get_nowait() == "world"
+        assert worker._queue.get_nowait() == ("world", 1.0, 1.0)
 
     def test_stop_clears_queue_and_shuts_down(self):
         worker = TTSWorker()
@@ -190,7 +190,7 @@ class TestTTSWorker:
         worker = TTSWorker()
         fd, src = tempfile.mkstemp(suffix=".wav", prefix="daemon_tts_cancel_")
         os.close(fd)
-        worker._generate_voice = lambda t: src
+        worker._generate_voice = lambda t, *a: src
         worker._cancel.set()
         try:
             worker._process_utterance("hello")
@@ -230,7 +230,7 @@ class TestTTSWorker:
             return original_pitch(src)
 
         worker._apply_pitch_filter = _recording_pitch
-        worker._generate_voice = lambda t: io.BytesIO(b"fake")
+        worker._generate_voice = lambda t, *a: io.BytesIO(b"fake")
         worker._cancel.set()
 
         worker._process_utterance("hello")
@@ -239,8 +239,8 @@ class TestTTSWorker:
     def test_process_utterance_uses_fallback_when_winsound_returns_false(self):
         worker = TTSWorker()
         played = []
-        worker._generate_voice = lambda text: "input.wav"
-        worker._apply_pitch_filter = lambda source: (b"\x00\x00", 22050, 1, 2)
+        worker._generate_voice = lambda text, *a: "input.wav"
+        worker._apply_pitch_filter = lambda source, *a: (b"\x00\x00", 22050, 1, 2)
         worker._play_via_winsound = lambda path, rate: False
 
         class FakePlayObject:

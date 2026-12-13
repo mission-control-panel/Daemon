@@ -147,7 +147,11 @@ class ContextManager:
             '[{"dialogue": "...", "thought": "...", "type": "typing_reaction|observation|intel_roast|idle_thought", '
             f'"action": "<one of: {fsm_list} or {expr_list}>", '
             '"priority": 1-5}]'
-            " — include action (required)."
+            " — include action (required). "
+            "Never narrate tool or skill use, never break character, "
+            "no stage directions or speaker labels in dialogue, "
+            "no self-introduction unless asked, and vary your wording "
+            "instead of repeating the same catchphrase every line."
         )
         return "\n".join(lines)
 
@@ -180,7 +184,11 @@ class ContextManager:
             '[{"dialogue": "...", "thought": "...", "type": "typing_reaction|observation|intel_roast|idle_thought", '
             f'"action": "<one of: {fsm_list} or {expr_list}>", '
             '"priority": 1-5}]'
-            " — include action (required)."
+            " — include action (required). "
+            "Never narrate tool or skill use, never break character, "
+            "no stage directions or speaker labels in dialogue, "
+            "no self-introduction unless asked, and vary your wording "
+            "instead of repeating the same catchphrase every line."
         )
         return "\n".join(lines)
 

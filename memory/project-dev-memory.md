@@ -1,5 +1,12 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — Dialogue quality + TTS feel (branch task-66-dialogue-feel)
+
+- Log forensics (daemon logs + thoughts log + live /metrics): provider latency dominates (opencode free model p50 7.5–10s, first-visible often >10s; queue/parse ~0); refill churn every ~75s in Dec-11 log; parse failures 1–2/session with raw meta text ("Using brainstorming to generate a pet response. Flail!", "Idle, awaiting input.", "...checking system metrics...") reaching bubble/TTS unsanitized; empty/"..." dialogues spoken; self-intro + "garbage meat" repetition from persona-token defaults; flat TTS (one fixed rate/pitch for every emotion — animator emotion never reached the voice).
+- Root causes: persona tokens carry names only (voice comes from opencode agent session; source-mode root `opencode.json` loads superpowers coding-agent plugin → skill narration leaks into dialogue JSON); zero output sanitization between dispatch and bubble/TTS; TTS rate/pitch were worker-global constants.
+- Fixes: `clean_dialogue`/`is_meta_dialogue` in response_parsing (strip speaker labels, stage directions, markdown; drop meta-status lines) applied in `_dispatch_structured`; character-discipline anchors in both trigger prompts; per-emotion TTS prosody (`EMOTION_PROSODY` multipliers threaded enqueue→generate→pyttsx3/wave pitch) + `clean_speech_text` (emoji/markup/labels stripped for speech); `_show_bubble` passes current animator emotion.
+- Verification: RED-first tests from real log samples (test_dialogue_feel.py); TTS tests updated to tuple queue contract; full suite 1196 passed, 2 skipped, 72s under live-daemon load (CI re-verifies). Live GUI/TTS feel NOT RUN (needs ears).
+
 ## 2026-12-13 — Audit backlog executed via SDD (branch task-65-audit-fixes, 6 task batches + final fix wave)
 
 - All 20 numbered audit items + smaller items + U1/U2/U3 implemented with per-batch implementer→review gates (fix rounds: T1 overlay regression, T2 symlink deny, T4 release GH_REPO/hash-throw/skill-sync; final whole-branch review found 3 cross-task Important bugs — multi-monitor perch coord mix, scaled-pet clamps, typing sampling-path leak — fixed in one wave + scoped re-review clean).

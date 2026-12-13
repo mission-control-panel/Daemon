@@ -199,6 +199,43 @@ def parse_llm_response(
     return None
 
 
+_SPEAKER_LABEL = re.compile(r"^\s*(kenny|daemon|assistant|pet)\s*:\s*", re.IGNORECASE)
+_META_PATTERNS = (
+    re.compile(r"^\s*(using|via)\s+[\w-]+\s+to\s+", re.IGNORECASE),
+    re.compile(r"\bawaiting input\b", re.IGNORECASE),
+    re.compile(r"^\s*(\.\.\.\s*)?(checking|awaiting|processing|loading|thinking)\b", re.IGNORECASE),
+    re.compile(r"\bas an ai\b", re.IGNORECASE),
+)
+
+
+def clean_dialogue(text: str) -> str:
+    """Strip labels/stage directions/markdown so bubble+TTS show spoken words only."""
+    if not isinstance(text, str):
+        return ""
+    out = _SPEAKER_LABEL.sub("", text.strip(), count=1)
+    out = re.sub(r"^\s*\[[^\]]{1,40}\]\s*", "", out, count=1)
+    out = re.sub(r"\*\*([^*]+)\*\*", r"\1", out)
+
+    def _italic(m: re.Match) -> str:
+        inner = m.group(1).strip()
+        return f" {inner} " if len(inner.split()) == 1 else " "
+
+    out = re.sub(r"\*([^*\n]{1,60})\*", _italic, out)
+    out = re.sub(r"\s+", " ", out).strip()
+    if len(out) >= 2 and out[0] == out[-1] and out[0] in "\"“":
+        out = out[1:-1].strip()
+    if out in ("", "...", "…"):
+        return ""
+    return out
+
+
+def is_meta_dialogue(text: str) -> bool:
+    """True for agent/status narration that must never be spoken as Kenny."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    return any(p.search(text) for p in _META_PATTERNS)
+
+
 def pop_brain_update(items: list[dict]) -> Any | None:
     """Remove every ``brain_update`` key; return the first one found."""
     found = None
