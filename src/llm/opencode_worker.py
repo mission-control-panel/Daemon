@@ -408,7 +408,7 @@ class OpencodeWorker(QThread):
             response = requests.get(
                 f"{self._server_url}/api/event",
                 headers={"Accept": "text/event-stream", **server_auth_headers()},
-                stream=True, timeout=(2, 1),
+                stream=True, timeout=(2, 30),
             )
             self._stream_response = response
             self._stream_ready.set()
