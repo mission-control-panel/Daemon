@@ -672,6 +672,13 @@ def test_pet_width_ignores_device_pixel_ratio(safe_pet_window):
     w._pet_scale = 2.0
     assert w._pet_width == int(PET_WIDTH * 2.0)
     assert w._pet_height == int(PET_HEIGHT * 2.0)
+    # Hit rect centered on the pet like the painter's scale-about-center
+    w._pet_x, w._pet_y = 200, 300
+    rect = w._pet_rect()
+    assert rect.left() == w._pet_x + (PET_WIDTH - rect.width()) // 2
+    assert rect.top() == w._pet_y + (PET_HEIGHT - rect.height()) // 2
+    assert abs(rect.center().x() - (w._pet_x + PET_WIDTH // 2)) <= 1
+    assert abs(rect.center().y() - (w._pet_y + PET_HEIGHT // 2)) <= 1
 
 
 @pytest.mark.fast

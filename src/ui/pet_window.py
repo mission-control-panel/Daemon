@@ -489,7 +489,7 @@ class PetWindow(QWidget):
             self._click_through = ClickThroughManager(hwnd, self._get_click_geometry)
 
     def _get_click_geometry(self) -> QRect:
-        rect = QRect(int(self._pet_x), int(self._pet_y), self._pet_width, self._pet_height)
+        rect = self._pet_rect()
         top_left = self.mapToGlobal(rect.topLeft())
         bottom_right = self.mapToGlobal(rect.bottomRight())
         rect = QRect(top_left, bottom_right)
@@ -1674,9 +1674,10 @@ class PetWindow(QWidget):
         if triggered_action == "hyper":
             self._hyper_cooldown = 0.0  # reset so HYPER doesn't exit immediately
 
+        pet_rect = self._pet_rect()
         return FSMContext(
             cursor_pos=cursor,
-            pet_rect=(self._pet_x, self._pet_y, self._pet_width, self._pet_height),
+            pet_rect=(pet_rect.x(), pet_rect.y(), pet_rect.width(), pet_rect.height()),
             apm=self._current_apm,
             is_dragged=self._fsm.current_state == PetState.DRAGGED,
             is_falling=self._fsm.current_state == PetState.FALLING and (self._pet_y < self._ground_y or getattr(self, '_fall_velocity', 0.0) != 0.0),
@@ -1698,6 +1699,14 @@ class PetWindow(QWidget):
     @property
     def _pet_height(self) -> int:
         return int(PET_HEIGHT * getattr(self, '_pet_scale', 1.0))
+
+    def _pet_rect(self) -> QRect:
+        # Painter scales about the pet center, so the hit rect must too.
+        return QRect(
+            int(self._pet_x + (PET_WIDTH - self._pet_width) / 2),
+            int(self._pet_y + (PET_HEIGHT - self._pet_height) / 2),
+            self._pet_width, self._pet_height,
+        )
 
     def _scaled_cursor_pos(self) -> tuple[int, int]:
         pos = self.mapFromGlobal(self.cursor().pos())
@@ -1829,7 +1838,7 @@ class PetWindow(QWidget):
     def mousePressEvent(self, event) -> None:
         local = event.position().toPoint()
         if event.button() == Qt.MouseButton.LeftButton:
-            pet_rect = QRect(int(self._pet_x), int(self._pet_y), self._pet_width, self._pet_height)
+            pet_rect = self._pet_rect()
             if pet_rect.contains(local):
                 self._clear_bubble_queue()
                 self._fsm.current_state = PetState.DRAGGED
@@ -1874,7 +1883,7 @@ class PetWindow(QWidget):
 
     def contextMenuEvent(self, event) -> None:
         local = event.pos()
-        pet_rect = QRect(int(self._pet_x), int(self._pet_y), self._pet_width, self._pet_height)
+        pet_rect = self._pet_rect()
         if pet_rect.contains(local):
             self._context_menu.exec(event.globalPos())
 
@@ -1919,7 +1928,7 @@ class PetWindow(QWidget):
         if self._fsm.current_state == PetState.THINKING:
             return
         local = event.position().toPoint()
-        pet_rect = QRect(int(self._pet_x), int(self._pet_y), self._pet_width, self._pet_height)
+        pet_rect = self._pet_rect()
         logger.debug("Double click coordinates: local=%s, pet_rect=%s, contains=%s", local, pet_rect, pet_rect.contains(local))
         if pet_rect.contains(local):
             self._show_input_field()
