@@ -419,10 +419,20 @@ class UIANavigator:
             yield current, current_path
             if len(current_path) - 1 >= self._walk_depth_cap:
                 continue
+            # Cap sibling enumeration by the remaining node budget
+            # (already-visited + already-queued + newly collected must
+            # stay within _max_nodes), mirroring _serialize_element:
+            # an unbounded sibling sweep costs a COM call per child
+            # before the visited check on them ever runs.
+            remaining = self._max_nodes - visited - len(stack)
+            if remaining <= 0:
+                continue
             children: list[Any] = []
             child = walker.GetFirstChildElement(current)
             while child is not None:
                 children.append(child)
+                if len(children) >= remaining:
+                    break
                 child = walker.GetNextSiblingElement(child)
             for child in reversed(children):
                 stack.append((child, current_path))

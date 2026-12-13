@@ -235,10 +235,10 @@ class _IndexedAutomation(FakeAutomation):
 
 
 def _indexed(element):
+    element._sibling_index = 0
     stack = [element]
     while stack:
         node = stack.pop()
-        node._sibling_index = 0
         for i, child in enumerate(node.children):
             child._sibling_index = i
             stack.append(child)
@@ -302,6 +302,63 @@ def test_find_element_does_not_query_patterns_for_unmatched_nodes():
     nav = _make_nav(root)
     assert nav.find_element(42, {"name": "missing"}) is None
     assert calls == []
+
+
+class _CountingWalker:
+    """Indexed walker counting sibling-enumeration COM calls."""
+
+    def __init__(self):
+        self.next_sibling_calls = 0
+        self.first_child_calls = 0
+
+    def GetFirstChildElement(self, element):
+        self.first_child_calls += 1
+        return element.children[0] if element.children else None
+
+    def GetNextSiblingElement(self, element):
+        self.next_sibling_calls += 1
+        if element.parent is None:
+            return None
+        siblings = element.parent.children
+        nxt = element._sibling_index + 1
+        return siblings[nxt] if nxt < len(siblings) else None
+
+
+class _CountingAutomation(FakeAutomation):
+    def __init__(self, root):
+        super().__init__(root)
+        self.walker = _CountingWalker()
+
+    def CreateTreeWalker(self, condition):
+        return self.walker
+
+
+def _wide_nav(n_children):
+    children = [FakeElement(f"c{i}", 50020) for i in range(n_children)]
+    root = _indexed(FakeElement("root", 50032, children=children))
+    automation = _CountingAutomation(root)
+    nav = UIANavigator(
+        automation_provider=lambda: automation,
+        foreground_window_provider=lambda: 42,
+        window_title_provider=lambda handle: "",
+    )
+    return nav, automation.walker
+
+
+def test_find_element_wide_tree_sibling_enumeration_bounded_by_budget():
+    nav, walker = _wide_nav(20000)
+    assert nav.find_element(42, {"name": "missing"}) is None
+    # Budget is 5000 visited nodes; sibling enumeration must stop there
+    # instead of walking all 20000 children up front.
+    assert walker.next_sibling_calls <= nav._max_nodes
+
+
+def test_find_element_wide_tree_early_match_skips_remaining_siblings():
+    nav, walker = _wide_nav(20000)
+    found = nav.find_element(42, {"name": "c3"})
+    assert found["name"] == "c3"
+    assert walker.next_sibling_calls <= nav._max_nodes
+    assert walker.next_sibling_calls < 20000
 
 
 def test_unavailable_uia_returns_explicit_error():
