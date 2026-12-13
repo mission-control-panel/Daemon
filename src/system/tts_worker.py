@@ -31,7 +31,9 @@ class TTSWorker(QThread):
                  voice_id: str | None = None, pitch: float = 1.15,
                  parent=None, config: dict | None = None):
         super().__init__(parent)
-        self._queue: queue.Queue[str] = queue.Queue()
+        # Bounded: replies arrive faster than speech; stale utterances
+        # must be dropped, never queued unboundedly.
+        self._queue: queue.Queue[str] = queue.Queue(maxsize=3)
         self._shutdown = threading.Event()
         self._enabled = threading.Event()
         self._enabled.set()
@@ -92,7 +94,18 @@ class TTSWorker(QThread):
         if not stripped:
             return
         self._cancel.clear()
-        self._queue.put(stripped)
+        try:
+            self._queue.put_nowait(stripped)
+        except queue.Full:
+            # Drop the oldest queued utterance to make room.
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._queue.put_nowait(stripped)
+            except queue.Full:
+                logger.debug("TTS enqueue dropped: queue still full")
         logger.debug("TTS queued (chars=%d, queue=%d)", len(stripped), self._queue.qsize())
 
     def set_enabled(self, state: bool) -> None:
@@ -234,6 +247,7 @@ class TTSWorker(QThread):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=True,
+                timeout=30,
             )
             with wave.open(io.BytesIO(completed.stdout), "rb") as wav_file:
                 orig_rate = wav_file.getframerate()

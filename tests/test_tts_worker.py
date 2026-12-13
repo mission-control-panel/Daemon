@@ -30,6 +30,15 @@ class TestTTSWorker:
         worker.enqueue("hello")
         assert worker._queue.get_nowait() == "hello"
 
+    def test_enqueue_beyond_capacity_drops_oldest(self):
+        worker = TTSWorker()
+        assert worker._queue.maxsize == 3
+        for i in range(1, 6):
+            worker.enqueue(f"utt-{i}")
+        assert worker._queue.qsize() == 3
+        drained = [worker._queue.get_nowait() for _ in range(3)]
+        assert drained == ["utt-3", "utt-4", "utt-5"]
+
     def test_enqueue_ignores_empty_text(self):
         worker = TTSWorker()
         worker.enqueue("")
@@ -133,6 +142,7 @@ class TestTTSWorker:
         assert len(raw) > 0
         assert (rate, nch, sw) == (22050, 1, 2)
         assert run.call_args.kwargs["check"] is True
+        assert run.call_args.kwargs["timeout"] == 30
 
     def test_pyttsx3_engine_reused_across_calls(self):
         worker = TTSWorker(rate=220)
