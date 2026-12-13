@@ -803,6 +803,13 @@ def test_tick_awake_schedules_partial_update_with_rect(safe_pet_window, monkeypa
     args, _kwargs = calls[0]
     assert len(args) == 1 and isinstance(args[0], QRect)
     assert args[0].contains(w._pet_rect().center())
+    # Margin must also cover the aura (radii = scaled pet size) at scale 2.
+    w._pet_scale = 2.0
+    # reset to a fresh stationary tick at the new scale
+    calls.clear()
+    w._tick()
+    assert len(calls) == 1
+    assert calls[0][0][0].height() >= w._pet_height * 3
 
 
 @pytest.mark.fast

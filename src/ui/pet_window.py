@@ -678,8 +678,10 @@ class PetWindow(QWidget):
         for b in (prev_bubble_rect, bubble_rect):
             if not b.isEmpty():
                 rect = rect.united(b)
-        # Margin covers Zzz/dots/particles/aura/tail drawn outside those rects.
-        self.update(rect.adjusted(-48, -48, 48, 48))
+        # Margin covers Zzz/dots/particles/aura/tail drawn outside those rects;
+        # aura radii scale with the pet, so tie the margin to pet height.
+        margin = max(48, int(getattr(self, "_pet_height", 48)))
+        self.update(rect.adjusted(-margin, -margin, margin, margin))
 
     def _update_screen_time(self) -> None:
         today = datetime.now().strftime("%Y-%m-%d")
