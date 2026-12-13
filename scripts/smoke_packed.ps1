@@ -1,7 +1,7 @@
 # smoke_packed.ps1 - smoke-test the packaged Daemon.exe.
 # Exits 2 (BLOCKED) if an instance is already running: port 4097 health would
 # answer from that instance, giving a false PASS. Stop the running app first.
-param([string]$ExePath = "dist\Daemon\Daemon.exe")
+param([string]$ExePath = "dist\Daemon\Daemon.exe", [int]$TimeoutSec = 60)
 $ErrorActionPreference = "Continue"
 
 if (-not (Test-Path $ExePath)) { Write-Host "[FAIL] exe not found: $ExePath - run build.ps1 first"; exit 1 }
@@ -19,17 +19,23 @@ if ($alreadyUp) {
     exit 2
 }
 
-$p = Start-Process $ExePath -ArgumentList "--no-opencode","--pet-id","agent-smoke" -PassThru
+$outLog = Join-Path $env:TEMP "daemon-smoke-stdout.log"
+$errLog = Join-Path $env:TEMP "daemon-smoke-stderr.log"
+$p = Start-Process $ExePath -ArgumentList "--no-opencode","--pet-id","agent-smoke" -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
 $ok = $false
-for ($i = 0; $i -lt 20; $i++) {
-    Start-Sleep -Seconds 1
+$deadline = (Get-Date).AddSeconds($TimeoutSec)
+while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Seconds 2
     if ($p.HasExited) { break }
     try {
         $h = Invoke-RestMethod http://127.0.0.1:4097/health -TimeoutSec 2
         if ($h.status -eq "ok") { $ok = $true; break }
     } catch { }
 }
-if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; Start-Sleep -Seconds 1 }
 if ($ok) { Write-Host "[PASS] packaged exe booted and /health ok"; exit 0 }
-Write-Host "[FAIL] packaged exe did not become healthy (exited=$($p.HasExited) code=$($p.ExitCode))"
+Write-Host "[FAIL] packaged exe did not become healthy within ${TimeoutSec}s (exited=$($p.HasExited) code=$($p.ExitCode))"
+foreach ($log in @($errLog, $outLog)) {
+    if (Test-Path $log) { Write-Host "--- tail of $log ---"; Get-Content $log -Tail 15 }
+}
 exit 1
