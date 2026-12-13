@@ -2,6 +2,7 @@
 # Fixed version with proper function nesting
 
 from __future__ import annotations
+import itertools
 import json
 import logging
 import copy
@@ -513,7 +514,21 @@ def load_config(*, validate: bool = True) -> dict:
         with open(config_file, "r", encoding="utf-8") as f:
             file_cfg = json.load(f)
     except json.JSONDecodeError as e:
-        raise MissingConfigurationError(f"Invalid JSON in config file at {config_file}: {e}")
+        # Crash-safe fallback: a truncated main (power loss mid-save
+        # pre-dates atomic writes) must not brick boot if .bak parses.
+        file_cfg = None
+        bak_file = Path(str(config_file) + ".bak")
+        if bak_file.exists():
+            try:
+                with open(bak_file, "r", encoding="utf-8") as f:
+                    bak_cfg = json.load(f)
+                if isinstance(bak_cfg, dict):
+                    file_cfg = bak_cfg
+                    logger.warning("Config file corrupt; loaded backup: %s", bak_file)
+            except (OSError, json.JSONDecodeError):
+                file_cfg = None
+        if file_cfg is None:
+            raise MissingConfigurationError(f"Invalid JSON in config file at {config_file}: {e}")
     except Exception as e:
         raise MissingConfigurationError(f"Failed to read config file at {config_file}: {e}")
 
@@ -676,6 +691,49 @@ def session_get(key: str, default=None):
     return _SESSION.get(key, default)
 
 
+_TMP_COUNTER = itertools.count()
+
+
+def _unique_tmp_path(target: Path) -> Path:
+    """Unique temp sibling (pid/thread/counter) — mirrors persistence.py."""
+    return target.with_name(
+        f"{target.name}.tmp.{os.getpid()}.{threading.get_ident()}.{next(_TMP_COUNTER)}"
+    )
+
+
+def _write_config_atomic(save_path: Path, disk_cfg: dict) -> None:
+    """Atomic config write: unique tmp + flush/fsync + replace, then
+    refresh .bak by copying the new main (never moving it, so a crash
+    mid-save always leaves one good file). Mirrors persistence._write_atomic."""
+    tmp_path = _unique_tmp_path(save_path)
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(disk_cfg, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, save_path)
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+    bak_path = Path(str(save_path) + ".bak")
+    bak_tmp = _unique_tmp_path(bak_path)
+    try:
+        with open(save_path, "rb") as src, open(bak_tmp, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+            dst.flush()
+            os.fsync(dst.fileno())
+        os.replace(bak_tmp, bak_path)
+    except OSError as e:
+        logger.warning("Config backup refresh failed: %s", e)
+    finally:
+        try:
+            os.unlink(bak_tmp)
+        except OSError:
+            pass
+
+
 def save_config(cfg: dict, path=None) -> None:
     """Write *cfg* to the JSON config file, creating parent dirs on demand.
 
@@ -700,10 +758,7 @@ def save_config(cfg: dict, path=None) -> None:
                         _delete_credential(target)
             disk_cfg = _remove_file_secrets(snapshot)
             save_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = save_path.parent / (save_path.name + ".tmp")
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(disk_cfg, f, indent=2, ensure_ascii=False)
-            os.replace(tmp_path, save_path)
+            _write_config_atomic(save_path, disk_cfg)
             if save_path == CONFIG_PATH:
                 # Reconcile in place (delete vanished keys + update) rather
                 # than clear()+update(): the dict identity is preserved and
