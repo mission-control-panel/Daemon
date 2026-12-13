@@ -1,5 +1,10 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — Audit fixes Task 1: UI core (branch task-65-audit-fixes, items 1,2,3,5,15,16,17,18)
+
+- Force Sleep reaches FSM (`FSMContext.forced_sleep`, idle reset on toggle-off); jump/dash/float offsets absolute from first-sight origin (was accumulating ~617px); pet scale now `painter.scale(ctx.scale)` with scale=pet_scale only, DPR dropped from hit/click/FSM rects, hit rect centered via `_pet_rect()` (painter scales about center); dead squash/takeoff/prepare/title blocks + elapsed plumbing deleted (super-jump 150ms delay logic kept, `_last_land_time` guard kept); thought-log rotation binary; PERIMETER sleeps before perimeter-stay; wipe calls `_refresh_rag_records()`; health timer repeats 10s, MCP probe timeout 0.5s; ghost-summary `error_occurred` wired to quit completion (`_finalize_quit` double-guarded).
+- Verification: 11 new/extended tests RED-first then GREEN; full suite 1110 passed, 2 skipped in 31.07s (one earlier run hit the known typing-buffer flake, standalone 14 passed). Commits `56984b8`, `8ec89e2`, `2dadcbd`, `89710d1`, `68fcfc5`. Report: `.superpowers/sdd/TODO/task-1-report.md`. NOT RUN: live GUI visual check of scaled pet, packaged build/smoke (live instance untouched). `data/daemon_config.json` left uncommitted (user live file).
+
 ## 2026-12-13 — Full A–Z audit (#3) → new TODO backlog (docs only, no code changed)
 
 - Four parallel read-only subaudits (UI / LLM+MCP+autonomy / system+memory+config / build+deps+tests) + in-session verification of every load-bearing claim. Report: `docs/audit-2026-12-13.md`; backlog refreshed in `TODO.md` (items 1–20 + smaller + U1–U3, all unchecked, awaiting owner approval). Suite at audit: 1100 passed, 2 skipped, 39.4s.
