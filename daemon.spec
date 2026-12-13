@@ -4,6 +4,7 @@ import os
 _datas = [('assets', 'assets'), ('src', 'src'), ('data/brain_schema.json', 'data'),
           ('.opencode/opencode.json', '.opencode'),
           ('.opencode/skills', '.opencode/skills'),
+          ('.opencode/plugins', '.opencode/plugins'),
           ('plugins', 'plugins')]
 # FFmpeg staged by build.ps1 into bin/ (gitignored, ~shared DLLs included);
 # packaged builds then decode TTS mp3 with zero system prerequisites.
