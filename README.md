@@ -8,13 +8,11 @@ A mischievous, always-on-top Windows desktop pet built with PyQt6. Lives on your
 
 ## Installation
 
-Daemon runs on Windows. Install FFmpeg before installing Python dependencies because
-the TTS pipeline uses it to decode and process generated audio:
+Daemon runs on Windows. A packaged build bundles FFmpeg; for a source run,
+install FFmpeg before installing Python dependencies because the TTS
+pipeline uses it to decode edge-tts MP3 audio:
 
-```
-
-Daemon uses FFmpeg directly for edge-tts MP3 decoding on Python 3.14, where
-the optional pydub audioop dependency is unavailable.powershell
+```powershell
 winget install Gyan.FFmpeg.Shared --accept-source-agreements --accept-package-agreements
 ```
 
@@ -115,8 +113,6 @@ Daemon is a stateful Qt6 desktop companion driven by three interconnected system
                            │  │  (local JSON only)          │ │
                            │  └─────────────────────────┘ │
                            └──────────────────────────────┘
-| structlog>=24.1.0   # Structured logging with correlation IDs |
-| prometheus-client>=0.19.0 # Prometheus metrics endpoint |
 ```
 
 ---
@@ -159,8 +155,6 @@ Daemon ──POST /session──────────────────
        ──POST /session/{id}/message────────►
           { noReply: true, text: <~2500 tokens> }
        ◄──200 OK (no response text)──────── (context stored server-side)
-| structlog>=24.1.0   # Structured logging with correlation IDs |
-| prometheus-client>=0.19.0 # Prometheus metrics endpoint |
 ```
 
 The injection payload contains:
@@ -176,8 +170,6 @@ The injection payload contains:
 Daemon ──POST /session/{id}/message────────►
           { text: "Mode: active_chat\nAPM: 45\nIdle seconds: 12\n..." }
        ◄──JSON response─────────────────── (50-100 token trigger + LLM response)
-| structlog>=24.1.0   # Structured logging with correlation IDs |
-| prometheus-client>=0.19.0 # Prometheus metrics endpoint |
 ```
 
 Autonomous triggers are minimal prompts (`Mode`, `APM`, `Idle seconds`, optional `typing content`). The LLM responds with contextualized JSON because it already has the full personality and context from phase 1.
@@ -307,7 +299,7 @@ A `sys.excepthook` patch in `PetWindow` calls `WriteCoalescer.flush()` on any un
 - **Fallback**: `pyttsx3` (local SAPI voices)
 - **DSP**: Pitch shift via framerate manipulation (`TTS_PITCH_FACTOR=1.15`), high-pass filter (120Hz)
 - **Playback**: `winsound.SND_SYNC` (primary) with `simpleaudio` fallback
-- TTS is **enabled** — uses edge_tts with pyttsx3 fallback, pydub pitch shift, and winsound playback
+- TTS is **enabled** — uses edge_tts with pyttsx3 fallback, ffmpeg/wave pitch handling, and winsound playback
 
 ---
 
@@ -325,17 +317,17 @@ When wander timer fires from IDLE, the pet enters PERIMETER state (not random wa
 | File | Role |
 |------|------|
 | `daemon.py` | Entry point — argparse, PID lock, opencode serve, QApplication lifecycle |
-| `src/constants.py` | All tunable values (100 lines) |
+| `src/constants.py` | All tunable values (115 lines) |
 | `src/pet_fsm.py` | `PetState` enum (15), `FSMContext` dataclass, `PetFSM` — zero Qt imports |
-| `src/pet_renderer.py` | `PetRenderer` — stateless QPainter vector drawing (422 lines) |
-| `src/pet_window.py` | `PetWindow(QWidget)` — FSM timer, physics, drag, input, all wiring (1190 lines) |
-| `src/click_through.py` | `ClickThroughManager` — Win32 `WS_EX_TRANSPARENT` toggle, 50ms poll |
-| `src/apm_worker.py` | `APMWorker(QThread)` — pynput keyboard+mouse listeners, rolling 60s APM |
+| `src/ui/pet_renderer.py` | `PetRenderer` — stateless QPainter vector drawing (604 lines) |
+| `src/ui/pet_window.py` | `PetWindow(QWidget)` — FSM timer, physics, drag, input, all wiring (3455 lines) |
+| `src/system/click_through.py` | `ClickThroughManager` — Win32 `WS_EX_TRANSPARENT` toggle, 50ms poll |
+| `src/system/apm_worker.py` | `APMWorker(QThread)` — pynput keyboard+mouse listeners, rolling 60s APM |
 | `src/system/typing_buffer.py` | `TypingBuffer` — pynput keystroke capture, deque ring buffer |
-| `src/opencode_worker.py` | `OpencodeWorker(QThread)` — HTTP API, `inject_context` (noReply), `send_trigger`, JSON parsing |
-| `src/context_manager.py` | `ContextManager` — `inject_full()` / `inject_delta()` / `build_trigger()` / heartbeat |
-| `src/response_manager.py` | `AutonomousResponseManager` — single ThoughtPool with type filtering, spatial TTL, priority decay |
-| `src/context_menu.py` | `PetContextMenu(QMenu)` — 6 actions: build events, memory recall, history, pin, quit |
+| `src/llm/opencode_worker.py` | `OpencodeWorker(QThread)` — HTTP API, `inject_context` (noReply), `send_trigger`, JSON parsing |
+| `src/llm/context_manager.py` | `ContextManager` — `inject_full()` / `inject_delta()` / `build_trigger()` / heartbeat |
+| `src/autonomy/response_manager.py` | `AutonomousResponseManager` — single ThoughtPool with type filtering, spatial TTL, priority decay |
+| `src/ui/context_menu.py` | `PetContextMenu(QMenu)` — 6 actions: build events, memory recall, history, pin, quit |
 | `src/memory.py` | `Memory` — local JSON key-value fact store (`.bak` recovery) |
 | `src/history.py` | `History` — local JSON conversation log (100 entries, `.bak` recovery) |
 | `src/brain_schema.py` | Brain schema definition (26 fields), `apply_brain_update()`, `DEFAULT_BRAIN`, validation |
@@ -344,8 +336,8 @@ When wander timer fires from IDLE, the pet enters PERIMETER state (not random wa
 | `src/persistence.py` | `save_state()` / `load_state()` — `~/.daemon_state.json`, atomic write |
 | `src/config.py` | `load_config()` / `save_config()` — `~/.daemon_config.json`, 19 overridable keys |
 | `src/opencode_serve_manager.py` | Auto-spawn `opencode serve` on boot, port-bound detection |
-| `src/tts_worker.py` | `TTSWorker(QThread)` — edge-tts + pyttsx3 + pydub pitch shift + winsound playback |
-| `src/settings_dialog.py` | `SettingsDialog(QDialog)` — size/opacity/speed sliders + voice toggle |
+| `src/system/tts_worker.py` | `TTSWorker(QThread)` — edge-tts + pyttsx3 + ffmpeg/wave pitch handling + winsound playback |
+| `src/ui/settings_dialog.py` | `SettingsDialog(QDialog)` — size/opacity/speed sliders + voice toggle |
 | `src/system/active_window.py` | `get_active_window_title()` — Win32 `GetForegroundWindow` |
 | `src/logging_setup.py` | Unified stdlib logging with `RotatingFileHandler` |
 
@@ -452,29 +444,24 @@ local LLM provider (opencode serve on `127.0.0.1:4096`, or Ollama on
 
 ## Dependencies
 
-| structlog>=24.1.0   # Structured logging with correlation IDs |
-| prometheus-client>=0.19.0 # Prometheus metrics endpoint |
-```
+```text
 PyQt6>=6.7.0        # GUI framework
 pynput>=1.7.7       # Global keyboard/mouse monitoring
-openai>=1.0.0       # SDK (legacy, not currently used)
 requests             # HTTP to opencode API
 edge-tts             # Azure Neural TTS (voice generation)
 pyttsx3              # Local SAPI TTS fallback
-pydub                # Audio DSP (pitch shift)
-simpleaudio          # Audio playback fallback
+structlog>=24.1.0    # Structured logging with correlation IDs
+prometheus-client>=0.19.0 # Prometheus metrics endpoint
 pytest               # Test runner
 ```
 
 ## Tests
 
-| structlog>=24.1.0   # Structured logging with correlation IDs |
-| prometheus-client>=0.19.0 # Prometheus metrics endpoint |
 ```bash
 py -m pytest tests/ -v
 ```
 
-1022 passed, 2 skipped in 30.1s across 106 test files.
+1158 passed, 2 skipped in 31.4s (1160 collected).
 
 ---
 
@@ -489,5 +476,5 @@ py -m pytest tests/ -v
 | AI bridge | opencode HTTP API (127.0.0.1:4096) |
 | AI model | DeepSeek V4 Flash via OpenCode Go |
 | Persistence | Local JSON files (`.bak` recovery), fully offline |
-| Voice | edge-tts (Azure Neural) + pyttsx3 (SAPI) + pydub DSP |
+| Voice | edge-tts (Azure Neural) + pyttsx3 (SAPI) + ffmpeg/wave pitch handling |
 | Web search | Built into OpenCode Go (via Exa AI) |
