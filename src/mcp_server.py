@@ -13,7 +13,7 @@ try:
 except ImportError:
     IncompleteFieldDefinitionWarning = None
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer as _MCPServerSDK
 from functools import wraps
 
 from src.utils.security import get_safe_data_path
@@ -160,7 +160,7 @@ FEATURE_TOOL_MAP = {
     "query_semantic_memory": "memory_sync",
 }
 class MCPServerThread(QThread):
-    """QThread wrapper for FastMCP SSE server."""
+    """QThread wrapper for MCPServer SSE server."""
     def __init__(self, memory=None, diary_store=None, history=None, config=None,
                  fsm_bridge=None, action_layer=None, features=None, rag_retriever=None,
                  activity_provider=None):
@@ -180,8 +180,8 @@ class MCPServerThread(QThread):
         logger.info("MCPServerThread initialized")
 
     def run(self):
-        """Start the FastMCP SSE server."""
-        logger.info("Starting FastMCP SSE server thread")
+        """Start the MCPServer SSE server."""
+        logger.info("Starting MCPServer SSE server thread")
         try:
             import pythoncom
             pythoncom.CoInitialize()
@@ -199,10 +199,10 @@ class MCPServerThread(QThread):
         )
         self._uvicorn_server = uvicorn.Server(config)
         try:
-            logger.info("Starting FastMCP SSE server on %s:%d", host, port)
+            logger.info("Starting MCPServer SSE server on %s:%d", host, port)
             self._uvicorn_server.run()
         except Exception as e:
-            logger.error("FastMCP SSE server error: %s", e)
+            logger.error("MCPServer SSE server error: %s", e)
             raise
         finally:
             try:
@@ -212,8 +212,8 @@ class MCPServerThread(QThread):
                 pass
 
     def stop(self):
-        """Stop the FastMCP SSE server."""
-        logger.info("Stopping FastMCP SSE server")
+        """Stop the MCPServer SSE server."""
+        logger.info("Stopping MCPServer SSE server")
         server = getattr(self, "_uvicorn_server", None)
         if server is not None:
             server.should_exit = True
@@ -238,11 +238,11 @@ def _resolve_bind() -> tuple[str, int]:
 
 
 def _create_fastmcp_app(server_thread, host: str = "127.0.0.1", port: int = 4097):
-    """Create the FastMCP app with all tools registered."""
+    """Create the MCPServer app with all tools registered."""
     with warnings.catch_warnings():
         if IncompleteFieldDefinitionWarning is not None:
             warnings.simplefilter("ignore", IncompleteFieldDefinitionWarning)
-        app = FastMCP("DaemonMCP", host=host, port=port)
+        app = _MCPServerSDK("DaemonMCP")
 
     # DNS-rebinding guard: a web page whose domain resolves to 127.0.0.1
     # would otherwise reach these tools same-origin from the browser.
@@ -312,7 +312,7 @@ def _create_fastmcp_app(server_thread, host: str = "127.0.0.1", port: int = 4097
         return JSONResponse({
             "status": "ok",
             "service": "daemon-mcp",
-            "port": 4097,
+            "port": port,
             "metrics_initialized": bool(getattr(_obs, "_metrics", None)),
         })
 

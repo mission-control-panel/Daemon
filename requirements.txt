@@ -14,10 +14,10 @@ pynput>=1.7.7
 python-dotenv>=1.0.0
 
 # --- HTTP / MCP (Model Context Protocol) ---
-# Pinned below 2.0: mcp 2.x removed mcp.server.fastmcp (the API used by
-# src/mcp_server.py). Upgrading requires migrating to the new MCPServer API.
-mcp>=1.0.0,<2.0.0
-uvicorn>=0.30.0          # FastMCP SSE server + direct import in mcp_server.py
+# mcp 2.x: FastMCP renamed to MCPServer (mcp.server.mcpserver); src/mcp_server.py
+# migrated 2026-12-13 (U1 spike: tool/custom_route/sse_app surface preserved).
+mcp>=2.3.0,<3.0.0
+uvicorn>=0.30.0          # MCPServer SSE app + direct import in mcp_server.py
 requests>=2.31.0
 
 # --- Windows UI Automation / win32 ---

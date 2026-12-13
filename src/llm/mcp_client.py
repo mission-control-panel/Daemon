@@ -18,7 +18,7 @@ LLM call the *actual* MCP server:
   server-side (one canonical action path);
 * all 23 tools become available, not just the 3 that were hardcoded.
 
-The Daemon MCP server exposes an SSE endpoint (FastMCP) on
+The Daemon MCP server exposes an SSE endpoint (MCPServer) on
 ``mcp.host:mcp.port`` (default ``127.0.0.1:4097``). We connect over SSE using
 the ``mcp`` SDK.
 
