@@ -23,12 +23,20 @@ if ($needsStage) {
     $ffmpegSha256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
     $staged = $false
     $downloaded = $false
-    try {
-        $zip = Join-Path $env:TEMP "ffmpeg-$ffmpegVersion-essentials_build.zip"
-        Invoke-WebRequest -Uri $ffmpegUrl -OutFile $zip -UseBasicParsing
-        $downloaded = $true
-    } catch {
-        Write-Host "ffmpeg download failed ($($_.Exception.Message)); trying PATH copy."
+    # gyan.dev intermittently returns 503 under CI load (release run
+    # 49126816110); retry transient download failures before falling back.
+    $zip = Join-Path $env:TEMP "ffmpeg-$ffmpegVersion-essentials_build.zip"
+    for ($attempt = 1; $attempt -le 3 -and -not $downloaded; $attempt++) {
+        try {
+            Invoke-WebRequest -Uri $ffmpegUrl -OutFile $zip -UseBasicParsing
+            $downloaded = $true
+        } catch {
+            Write-Host "ffmpeg download attempt $attempt failed ($($_.Exception.Message))"
+            if ($attempt -lt 3) { Start-Sleep -Seconds (15 * $attempt) }
+        }
+    }
+    if (-not $downloaded) {
+        Write-Host "ffmpeg download failed after 3 attempts; trying PATH copy."
     }
     # Verify outside the try: a SHA256 mismatch must throw, never fall
     # through to PATH staging (only download failures may fall back).
