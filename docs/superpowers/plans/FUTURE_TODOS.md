@@ -114,15 +114,13 @@
 *Design Spec:* `docs/superpowers/specs/2026-08-22-packaging-and-distribution-design.md`  
 *Implementation Plan:* `docs/superpowers/plans/2026-08-22-packaging-and-distribution.md`
 
-- [ ] **Modernized PyInstaller Build Pipeline (`daemon.spec`)**:
+- [x] **Modernized PyInstaller Build Pipeline (`daemon.spec`)**: (done 2026-12-13, #58/#62 — spec bundles src/assets/skills/icons + bundled static FFmpeg in `bin/` staged by `build.ps1`)
   - Full packaging of all modular packages (`src.system`, `src.llm`, `src.autonomy`, `src.ui`) and dependencies (`fastmcp`, `uvicorn`, `structlog`, `prometheus_client`, `fastembed`, `comtypes`, `pywinauto`).
   - Bundle static assets (`assets/`, `.opencode/skills/kenny/SKILL.md`, audio files, icons).
   - Bundle standalone FFmpeg binaries in `bin/` so TTS pitch-shifting works on any machine with zero external dependencies.
-- [ ] **First-Run Onboarding & Setup Wizard (`src/ui/onboarding_wizard.py`)**:
-  - 3-step setup dialog for new users on fresh machines (Firebase Auth / Guest Mode, LLM provider selection, and Tier 1–3 consent boundaries).
-- [ ] **Native Windows Installer (Inno Setup / `installer/daemon_setup.iss`)**:
+- [x] **First-Run Onboarding & Setup Wizard (`src/ui/onboarding_wizard.py`)**: (done 2026-12-13, #60 — provider + Tier 1–3 consent; Firebase Auth dropped with Firebase removal, guest/local-only is the only mode)
+- [x] **Native Windows Installer (Inno Setup / `installer/daemon_setup.iss`)**: (done 2026-12-13, #62 — per-user, shortcuts, startup task, uninstall retains data)
   - Standalone `DaemonSetup.exe` installer for standard non-admin installs (`%LOCALAPPDATA%\Daemon`).
   - Creates Desktop & Start Menu shortcuts + optional "Start with Windows" startup toggle.
   - Clean uninstallation with option to retain user memory/data in `data/`.
-- [ ] **Auto-Updater & GitHub Releases CI/CD Pipeline (`src/system/auto_updater.py`)**:
-  - In-app update checker querying GitHub Releases for new versions with silent download and one-click update.
+- [x] **Auto-Updater & GitHub Releases CI/CD Pipeline (`src/system/auto_updater.py`)**: (done 2026-12-13, #61 — manual check/download/install from menu; tag-triggered release workflow; no boot-time check by design)
