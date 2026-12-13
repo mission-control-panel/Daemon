@@ -1,5 +1,13 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-13 — v0.1.0 released (3 failed release runs, each root-caused)
+
+- Run 49125605518: smoke step timed out at old ~60s budget on cold CI runner (local fresh-env boot <3s healthy) → `smoke_packed.ps1 -TimeoutSec` param (release passes 240) + stdout/stderr tail dump on failure (#68).
+- Run 49126816110: gyan.dev HTTP 503 in CI → staging correctly threw; added 3-attempt download retry with backoff (#69). Hash verify stays outside try (mismatch throws, never PATH-fallbacks).
+- Run 49127450251: packaged exe crashed `cryptography._rust` DLL load — CI resolves cryptography 51.0.1 (local 50.0.0) whose OpenSSL DLLs live in sibling `cryptography.libs/` missed by stock hook; `collect_all` alone insufficient (#70) → pin `cryptography==50.0.0` + explicit `cryptography.libs/*.dll` glob in spec (#71). Local rebuild+smoke PASS each time.
+- Run 49131045739: **SUCCESS** — test→build+smoke→installer→publish all green. Release https://github.com/mission-control-panel/Daemon/releases/tag/v0.1.0 with `Daemon-v0.1.0-windows.zip` + `DaemonSetup-v0.1.0.exe`. `check_for_update()` from 0.1.0 correctly returns None (live API verified).
+- Tag moved 3× during incident (`git push origin :refs/tags/v0.1.0` + retag) — safe only because no release had published yet; do NOT move a tag after publishing.
+
 ## 2026-12-13 — Persona calm-down + shared autonomous sessions (branch task-67-persona-calm)
 
 - Owner answers (asked explicitly this round): prosody keep moderate; tone down catchphrase/intro repetition; refill only when pool <2; reuse opencode sessions for autonomous too; tag v0.1.0 after merge.
