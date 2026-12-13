@@ -226,7 +226,8 @@ class PetWindow(QWidget):
         self._apm_worker.hotkey_triggered.connect(self._on_global_hotkey)
         self._apm_worker.start()
 
-        self._typing_buffer = TypingBuffer()
+        from src.system.active_window import get_foreground_hwnd
+        self._typing_buffer = TypingBuffer(foreground_hwnd_provider=get_foreground_hwnd)
         self._typing_buffer.start()
 
         self._lsp_debounce_timer = QTimer(self)

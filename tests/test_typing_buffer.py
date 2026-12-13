@@ -140,6 +140,19 @@ class TestTypingBuffer:
             buf._on_press(KeyCode.from_char('x'))
         assert len(buf._buffer) == 500
 
+    def test_buffer_cleared_on_foreground_switch(self, qapp):
+        from src.system.typing_buffer import TypingBuffer
+        hwnd = [111]
+        buf = TypingBuffer(foreground_hwnd_provider=lambda: hwnd[0])
+        buf._on_press(KeyCode.from_char('a'))
+        buf._on_press(KeyCode.from_char('b'))
+        assert list(buf._buffer) == ['a', 'b']
+        hwnd[0] = 222
+        buf._on_press(KeyCode.from_char('c'))
+        assert list(buf._buffer) == ['c']
+        buf._on_press(KeyCode.from_char('d'))
+        assert list(buf._buffer) == ['c', 'd']
+
     def test_get_context_truncates(self, qapp):
         buf = _make_buffer()
         for _ in range(100):

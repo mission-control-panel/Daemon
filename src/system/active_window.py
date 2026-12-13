@@ -68,6 +68,18 @@ def is_ide_window(title: str) -> bool:
     return normalize_window_title(title) in _IDE_SLUGS
 
 
+def get_foreground_hwnd() -> int:
+    """HWND of the foreground window (0 when unavailable). Cheap
+    identity for per-window state such as the typing buffer."""
+    if sys.platform != "win32":
+        return 0
+    try:
+        import ctypes
+        return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+    except Exception:
+        return 0
+
+
 def get_active_window_title() -> str:
     if sys.platform != "win32":
         return ""
