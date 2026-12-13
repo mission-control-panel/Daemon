@@ -50,7 +50,9 @@ jobs:
             throw 'bundled ffmpeg missing from packaged build (dist\Daemon\_internal\bin\ffmpeg.exe)'
           }
       - name: Smoke-test packaged exe
-        run: powershell -ExecutionPolicy Bypass -File scripts/smoke_packed.ps1
+        # Cold CI runners AV-scan the ~115MB payload on first load; the
+        # script default (60s) is too tight there (proven by run 49125605518).
+        run: powershell -ExecutionPolicy Bypass -File scripts/smoke_packed.ps1 -TimeoutSec 240
       - name: Zip packaged app
         shell: pwsh
         run: |
