@@ -12,6 +12,8 @@ import threading
 import wave
 from PyQt6.QtCore import QThread, pyqtSignal
 
+from src.system.ffmpeg_locator import find_ffmpeg
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -212,9 +214,13 @@ class TTSWorker(QThread):
         """Decode edge-tts MP3 without pydub's removed Python 3.14 audioop module."""
         try:
             audio_source.seek(0)
+            ffmpeg = find_ffmpeg()
+            if ffmpeg is None:
+                logger.warning("FFmpeg MP3 decode failed: ffmpeg not found (bundled or PATH)")
+                return None
             completed = subprocess.run(
                 [
-                    "ffmpeg",
+                    ffmpeg,
                     "-hide_banner",
                     "-loglevel",
                     "error",
