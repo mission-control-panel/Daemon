@@ -27,6 +27,20 @@ from src.log_context import correlation_scope
 logger = logging.getLogger(__name__)
 
 
+def classify_turn_error(error) -> str:
+    """Map an assistant turn error payload to a failure category.
+
+    Quota exhaustion (free-model wall, seen in serve logs 2026-12-13) must
+    not be reported as a parse failure: the retry/backoff policy differs.
+    """
+    if not error:
+        return "parse_failed"
+    text = str(error).lower()
+    if "quota" in text or "free usage limit" in text or "rate limit" in text:
+        return "quota_exceeded"
+    return "provider_error"
+
+
 def _strip_trailing_commas(text: str) -> str:
     """Remove commas immediately before }/] — common free-model JSON sloppiness."""
     return re.sub(r",(\s*[}\]])", r"\1", text)
@@ -171,11 +185,12 @@ class OpencodeWorker(QThread):
                 self.error.emit("timeout")
                 self.error_occurred.emit("timeout")
             else:
-                self._fallback("parse_failed")
-                logger.warning("run: all parse strategies failed for %s (response_chars=%d)",
-                               session_id[:8] if session_id else "?", len(raw or ""))
-                self.error.emit("parse_failed")
-                self.error_occurred.emit("parse_failed")
+                category = classify_turn_error(getattr(self, "_last_turn_error", None))
+                self._fallback(category)
+                logger.warning("run: all parse strategies failed for %s (response_chars=%d category=%s)",
+                               session_id[:8] if session_id else "?", len(raw or ""), category)
+                self.error.emit(category)
+                self.error_occurred.emit(category)
 
         finally:
             self._stream_stop.set()
@@ -378,8 +393,10 @@ class OpencodeWorker(QThread):
             )
         latest = assistants[-1]
         complete = bool(isinstance(latest.get("time"), dict) and latest["time"].get("completed"))
+        self._last_turn_error = ""
         if complete and latest.get("error"):
-            logger.debug("assistant turn error: %s", str(latest["error"])[:300])
+            self._last_turn_error = str(latest["error"])[:300]
+            logger.debug("assistant turn error: %s", self._last_turn_error)
         return "".join(chunks), complete
 
     def _post_message_streaming(self, session_id: str, payload_text: str) -> str:
@@ -522,9 +539,10 @@ class OpencodeWorker(QThread):
         if items:
             return items
         if raw and raw.strip():
-            logger.warning("All JSON parse strategies failed (chars=%d): %.300s", len(raw), raw.strip())
-            self.error.emit("parse_failed")
-            self.error_occurred.emit("parse_failed")
+            category = classify_turn_error(getattr(self, "_last_turn_error", None))
+            logger.warning("All JSON parse strategies failed (chars=%d category=%s): %.300s", len(raw), category, raw.strip())
+            self.error.emit(category)
+            self.error_occurred.emit(category)
         return None
 
     def _extract_brain_update(self, items: list[dict]) -> None:

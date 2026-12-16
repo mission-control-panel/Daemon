@@ -2232,6 +2232,18 @@ class PetWindow(QWidget):
         if self.__dict__.get('_force_quit', False):
             logger.debug("Skipping error handler during shutdown")
             return
+        # Failure streak -> autonomous backoff. Quota/empty/provider errors
+        # previously stormed: every tick re-fired a doomed request (Dec-13
+        # live logs: hundreds of 0-char parse failures in one evening).
+        if error in ("quota_exceeded", "provider_error", "parse_failed", "timeout"):
+            streak = getattr(self, "_llm_failure_streak", 0) + 1
+            self._llm_failure_streak = streak
+            if streak >= 2:
+                backoff = min(300.0, 30.0 * (2 ** (streak - 2)))
+                self._llm_backoff_until = time.monotonic() + backoff
+                logger.warning("LLM failure streak=%d: autonomous backoff %.0fs", streak, backoff)
+            elif error == "quota_exceeded":
+                self._show_bubble("my brain just hit the free-model wall... give me a bit, meat")
         # Gateway owns fallback policy; keep legacy retry flow unchanged.
         gateway = self.__dict__.get("_provider_gateway")
         if gateway is None:
@@ -2267,12 +2279,16 @@ class PetWindow(QWidget):
         self._deferred_trigger_params = None
         self._current_user_input = ""
         self._fsm.current_state = PetState.IDLE
-        manager = getattr(self, "_interactive_session_manager", None)
-        if manager is not None:
-            manager.reset()
-        # Invalidate session ID — the worker that errored may have been aborted,
-        # leaving a stale server-side session. Next worker will create a fresh one.
-        self._opencode_session_id = None
+        # Only timeouts imply a stale/broken session. Quota/parse/provider
+        # errors are provider-level: resetting the shared session would
+        # destroy chat continuity without fixing anything (Dec-13 storm).
+        if error == "timeout":
+            manager = getattr(self, "_interactive_session_manager", None)
+            if manager is not None:
+                manager.reset()
+            # Invalidate session ID — the worker that errored may have been aborted,
+            # leaving a stale server-side session. Next worker will create a fresh one.
+            self._opencode_session_id = None
 
         if getattr(self, "_opencode_worker", None) is not None:
             w = self._opencode_worker
@@ -2772,6 +2788,8 @@ class PetWindow(QWidget):
         if self._fsm.current_state == PetState.THINKING:
             self._fsm.transition_to(PetState.IDLE)
         if dialogue:
+            self._llm_failure_streak = 0
+            self._llm_backoff_until = 0.0
             self._show_bubble(dialogue)
             if timing is not None:
                 timing.mark("first_visible")
@@ -2801,6 +2819,9 @@ class PetWindow(QWidget):
         """Return True if autonomous tick is allowed to fire right now."""
         if self._animation_override_active:
             logger.debug("[%s] Skipping: animation override active", mode)
+            return False
+        if time.monotonic() < getattr(self, "_llm_backoff_until", 0.0):
+            logger.debug("[%s] Skipping: LLM failure backoff active", mode)
             return False
         if self._forced_sleep:
             return False

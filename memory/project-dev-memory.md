@@ -1,5 +1,11 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-16 — Quota storm backoff (branch task-73-quota-backoff)
+
+- Post-release log forensics (Dec-13 evening packaged logs): from ~20:10 every LLM response was 0 chars (hundreds of parse_failed warnings, refills dead too) — root cause was free-model quota exhaustion (`AI.Error: Free usage limit reached` in serve log, 179 hits since Dec-11), NOT the new shared autonomous sessions (fresh instances + ephemeral refills failed identically). Defect exposed: empty/quota turns bypassed all backoff — autonomous tick re-fired a doomed request every cycle, and every error reset the shared session manager.
+- Fix: `classify_turn_error` in opencode_worker (quota_exceeded/provider_error/parse_failed from captured turn error, previously debug-only); PetWindow failure streak → exponential autonomous backoff (30s doubling, cap 300s, checked in `_should_fire_autonomous`, reset on successful dispatch, one honest bubble on first quota hit); session reset only on timeout now; gateway fallback set gains `quota_exceeded`. Owner confirmed keys rotated (their side) — quota here is the free-model tier limit, not the leaked keys.
+- Verification: RED-first tests/test_quota_backoff.py (classification, capture, no-reset-on-quota, reset-on-timeout, backoff gate, streak reset); full suite 1208 passed, 2 skipped, 59.5s under load (daemon stopped).
+
 ## 2026-12-13 — v0.1.0 released (3 failed release runs, each root-caused)
 
 - Run 49125605518: smoke step timed out at old ~60s budget on cold CI runner (local fresh-env boot <3s healthy) → `smoke_packed.ps1 -TimeoutSec` param (release passes 240) + stdout/stderr tail dump on failure (#68).
