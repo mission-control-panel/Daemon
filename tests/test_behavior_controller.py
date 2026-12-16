@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
-from src.autonomy.behavior_controller import BehaviorController
+from src.autonomy.behavior_controller import PROCRASTINATION_DOMAINS, BehaviorController
 from src.events import EventBus, EventType
 from src.animator import Emotion
 from src.pet_fsm import PetState
@@ -148,12 +148,12 @@ class TestBehaviorControllerEmotionEvaluation(unittest.TestCase):
             emotion = controller._evaluate_emotion()
         self.assertEqual(emotion, Emotion.MIRTH)
 
-    def test_devotion_high_apm(self):
+    def test_high_apm_falls_through_to_mirth(self):
         controller = _make_controller()
         controller.set_apm(80)
         with patch("src.autonomy.behavior_controller.get_active_window_title", return_value=""):
             emotion = controller._evaluate_emotion()
-        self.assertEqual(emotion, Emotion.DEVOTION)
+        self.assertEqual(emotion, Emotion.MIRTH)
 
     def test_pathos_stale_idle(self):
         controller = _make_controller()
@@ -178,12 +178,21 @@ class TestBehaviorControllerEmotionEvaluation(unittest.TestCase):
             emotion = controller._evaluate_emotion()
         self.assertEqual(emotion, Emotion.ANGER)
 
-    def test_wonder_rapid_switches(self):
+    def test_rapid_switches_fall_through_to_mirth(self):
         controller = _make_controller()
         controller._window_switch_count = 5  # Above threshold (3)
         with patch("src.autonomy.behavior_controller.get_active_window_title", return_value=""):
             emotion = controller._evaluate_emotion()
-        self.assertEqual(emotion, Emotion.WONDER)
+        self.assertEqual(emotion, Emotion.MIRTH)
+
+    def test_procrastination_is_anger(self):
+        controller = _make_controller()
+        with patch(
+            "src.autonomy.behavior_controller.get_active_window_title",
+            return_value=PROCRASTINATION_DOMAINS[0],
+        ):
+            emotion = controller._evaluate_emotion()
+        self.assertEqual(emotion, Emotion.ANGER)
 
 
 class TestBehaviorControllerGuardLogic(unittest.TestCase):
@@ -337,13 +346,13 @@ class TestBehaviorControllerEventBus(unittest.TestCase):
         controller._emotion_timer_sec = 999  # Force evaluation
         controller._current_emotion = Emotion.MIRTH
 
-        with patch.object(controller, "_evaluate_emotion", return_value=Emotion.DEVOTION):
+        with patch.object(controller, "_evaluate_emotion", return_value=Emotion.ANGER):
             with patch("src.autonomy.behavior_controller.get_active_window_title", return_value="Some app"):
                 controller.tick(1.0)
 
         self.assertEqual(len(received), 1)
         self.assertEqual(received[0].data["old_emotion"], "MIRTH")
-        self.assertEqual(received[0].data["new_emotion"], "DEVOTION")
+        self.assertEqual(received[0].data["new_emotion"], "ANGER")
 
     def test_tick_emotion_shift_applies_to_animator(self):
         """System emotion reaches the animator (not just the event bus)."""
@@ -352,11 +361,11 @@ class TestBehaviorControllerEventBus(unittest.TestCase):
         controller._emotion_timer_sec = 999
         controller._current_emotion = Emotion.MIRTH
 
-        with patch.object(controller, "_evaluate_emotion", return_value=Emotion.DEVOTION):
+        with patch.object(controller, "_evaluate_emotion", return_value=Emotion.ANGER):
             with patch("src.autonomy.behavior_controller.get_active_window_title", return_value="Some app"):
                 controller.tick(1.0)
 
-        animator.set_emotion.assert_called_once_with(Emotion.DEVOTION)
+        animator.set_emotion.assert_called_once_with(Emotion.ANGER)
 
     def test_autonomous_trigger_event_published(self):
         """Chat trigger publishes AUTONOMOUS_TRIGGER_FIRED."""

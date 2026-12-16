@@ -26,6 +26,8 @@ def _load_defaults() -> dict[str, int]:
         ACTION_FLAIL_DURATION_MS, ACTION_VANISH_DURATION_MS,
         ACTION_SHAKE_DURATION_MS, ACTION_BOUNCE_DURATION_MS,
         ACTION_SPIN_DURATION_MS, ACTION_LOOK_AWAY_DURATION_MS,
+        ACTION_POWER_UP_DURATION_MS, ACTION_DANCE_DURATION_MS,
+        ACTION_STRETCH_DURATION_MS, ACTION_LAUGH_DURATION_MS,
     )
     return {
         "float": ACTION_FLOAT_DURATION_MS, "jump": ACTION_JUMP_DURATION_MS,
@@ -40,6 +42,8 @@ def _load_defaults() -> dict[str, int]:
         "flail": ACTION_FLAIL_DURATION_MS, "vanish": ACTION_VANISH_DURATION_MS,
         "shake": ACTION_SHAKE_DURATION_MS, "bounce": ACTION_BOUNCE_DURATION_MS,
         "spin": ACTION_SPIN_DURATION_MS, "look_away": ACTION_LOOK_AWAY_DURATION_MS,
+        "power_up": ACTION_POWER_UP_DURATION_MS, "dance": ACTION_DANCE_DURATION_MS,
+        "stretch": ACTION_STRETCH_DURATION_MS, "laugh": ACTION_LAUGH_DURATION_MS,
     }
 
 
@@ -48,6 +52,7 @@ EXPRESSION_ACTIONS: frozenset[str] = frozenset([
     "flip", "teleport", "wave", "wobble", "dash", "melt", "inflate",
     "nod", "headshake", "tremble", "strut", "flail", "vanish",
     "shake", "bounce", "spin", "look_away",
+    "power_up", "dance", "stretch", "laugh",
 ])
 
 
@@ -231,6 +236,27 @@ def _get_action_transform(name: str, t: float, dur: int) -> ActionTransform:
         else:
             op = min(1.0, (t - fade - hold) / fade)
         return ActionTransform(opacity=op)
+
+    if name == "dance":
+        return ActionTransform(oy=-abs_(sin(t * pi * 4 / dur)) * 10, rot=sin(t * pi * 4 / dur) * 12)
+
+    if name == "stretch":
+        s = sin(p * pi)
+        return ActionTransform(sx=1 - 0.25 * s, sy=1 + 0.3 * s)
+
+    if name == "laugh":
+        return ActionTransform(oy=-abs_(sin(t * pi * 6 / dur)) * 6, rot=10 * exp(-t / 600) * sin(t * pi * 6 / dur))
+
+    if name == "power_up":
+        if t < dur * 0.35:
+            bucket = int(t // 100)
+            rng = random.Random(bucket)
+            ox = rng.uniform(-2.0, 2.0)
+            oy = rng.uniform(-1.0, 1.0)
+            rot = rng.uniform(-3.0, 3.0)
+            return ActionTransform(rot=rot, ox=ox, oy=oy)
+        s = 1.0 + 0.18 * sin((t - dur * 0.35) / (dur * 0.65) * pi)
+        return ActionTransform(sx=s, sy=s)
 
     # jump, float, dash, strut, teleport — position handled by PetWindow
     # Return identity; PetWindow._apply_action_positions reads these by name

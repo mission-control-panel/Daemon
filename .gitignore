@@ -70,3 +70,6 @@ graphify-out/
 # Staged by build.ps1 (ffmpeg + DLLs), never committed
 bin/
 dist-installer/
+
+# Dev screenshot script output (scripts/render_pet_previews.py)
+previews/

@@ -88,9 +88,18 @@ class PetRenderer:
             painter.rotate(rotation + expr_rot)
         painter.scale(scale_x * ctx.scale * expr_sx, scale_y * ctx.scale * expr_sy)
 
+        pu = next((a for a in ctx.action_stack if a.name == "power_up"), None)
+        hw, hh = PET_WIDTH // 2, PET_HEIGHT // 2
+        if pu is not None:
+            p = min(1.0, pu.elapsed_ms / max(pu.duration_ms, 1))
+            aura = QColor("#FFD700")
+            aura.setAlpha(int(140 * math.sin(p * math.pi)))
+            painter.setBrush(QBrush(aura))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(QPointF(0, 0), hw * 1.4, hh * 1.5)
+
         body_color = self._body_color(ctx)
         if expr_hue is not None:
-            from PyQt6.QtGui import QColor
             h, s, v, a = body_color.getHsvF()
             new_h = ((h * 360.0 + expr_hue) % 360.0) / 360.0
             body_color = QColor.fromHsvF(new_h, s, v, a)
@@ -98,6 +107,20 @@ class PetRenderer:
         self._draw_body(painter, body_color, ctx.state)
         self._draw_eyes(painter, ctx)
         self._draw_mouth(painter, ctx)
+
+        if pu is not None:
+            heights = [10, 15, 18, 13, 9]
+            painter.setPen(Qt.PenStyle.NoPen)
+            for i, spike_h in enumerate(heights):
+                center_x = -hw + i * (PET_WIDTH / 5) + (PET_WIDTH / 5) / 2
+                half = PET_WIDTH / 10
+                path = QPainterPath()
+                path.moveTo(center_x - half, -hh)
+                path.lineTo(center_x, -hh - spike_h)
+                path.lineTo(center_x + half, -hh)
+                path.closeSubpath()
+                painter.setBrush(QBrush(QColor("#FFD700" if i % 2 == 0 else "#E6A817")))
+                painter.drawPath(path)
 
         painter.restore()
 
@@ -236,6 +259,10 @@ class PetRenderer:
         pupil_color = QColor(EYE_PUPIL)
         if "pupil_color_override" in eye_mod and eye_mod["pupil_color_override"]:
             pupil_color = QColor(eye_mod["pupil_color_override"])
+
+        if any(a.name == "power_up" for a in ctx.action_stack):
+            pupil_color = QColor("#00CED1")
+            pupil_shape = "circle"
             
         brow_angle = eye_mod.get("brow_angle", 0.0)
 
@@ -493,7 +520,7 @@ class PetRenderer:
             color, width = overlay[1], overlay[2]
             painter.setPen(QPen(QColor(color), width))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(px, py, sw, sh,
+            painter.drawRoundedRect(int(px), int(py), int(sw), int(sh),
                                     PET_CORNER_RADIUS * ctx.scale,
                                     PET_CORNER_RADIUS * ctx.scale)
 
@@ -511,7 +538,7 @@ class PetRenderer:
             c.setAlpha(alpha)
             painter.setBrush(QBrush(c))
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawRoundedRect(px, py, sw, sh,
+            painter.drawRoundedRect(int(px), int(py), int(sw), int(sh),
                                     PET_CORNER_RADIUS * ctx.scale,
                                     PET_CORNER_RADIUS * ctx.scale)
 

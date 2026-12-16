@@ -120,6 +120,7 @@ EXPRESSION_ACTIONS = frozenset({
     "flip", "teleport", "wave", "wobble", "dash", "melt", "inflate",
     "nod", "headshake", "tremble", "strut", "flail", "vanish",
     "shake", "bounce", "spin", "look_away",
+    "power_up", "dance", "stretch", "laugh",
 })
 
 VALID_ACTIONS = FSM_ACTIONS | EXPRESSION_ACTIONS

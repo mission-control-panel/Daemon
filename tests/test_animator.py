@@ -12,12 +12,11 @@ from src.constants import PARTICLE_MAX_COUNT
 
 class TestEmotion:
     def test_enum_len(self):
-        assert len(Emotion) == 9
+        assert len(Emotion) == 5
 
     def test_enum_values(self):
         names = {e.name for e in Emotion}
-        expected = {"MIRTH", "ANGER", "FEAR", "DISGUST", "PATHOS",
-                    "DEVOTION", "HEROISM", "WONDER", "TRANQUILITY"}
+        expected = {"MIRTH", "ANGER", "FEAR", "PATHOS", "TRANQUILITY"}
         assert names == expected
 
 
@@ -139,35 +138,6 @@ class TestEmotionAnimator:
         assert color.name().upper() == "#E74C3C"
         assert width == 2
 
-    def test_get_overlay_heroism_aura(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.HEROISM)
-        overlays = a.get_overlay()
-        assert len(overlays) == 1
-        kind, color = overlays[0]
-        assert kind == "aura"
-        assert color.name().upper() == "#FFD700"
-
-    def test_single_fire_heroism_decays_to_mirth(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.HEROISM)
-        assert a._current == Emotion.HEROISM
-        # advance past 1000ms decay
-        a.update(1100, 100, 100)
-        assert a._current == Emotion.MIRTH
-
-    def test_single_fire_wonder_decays(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.WONDER)
-        a.update(900, 100, 100)
-        assert a._current == Emotion.MIRTH
-
-    def test_single_fire_disgust_decays(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.DISGUST)
-        a.update(3100, 100, 100)
-        assert a._current == Emotion.MIRTH
-
     def test_non_single_fire_does_not_decay(self):
         a = EmotionAnimator()
         a.set_emotion(Emotion.ANGER)
@@ -179,12 +149,6 @@ class TestEmotionAnimator:
         a.set_emotion(Emotion.ANGER)
         a.update(33, 100, 200)
         assert len(a._particles.particles) > 0
-
-    def test_update_creates_particles_for_heroism(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.HEROISM)
-        a.update(33, 100, 200)
-        assert len(a._particles.particles) == 2  # heroism emits 2
 
     def test_draw_particles_no_crash(self, qapp):
         """Smoke test: draw_particles should not raise with empty system."""
@@ -228,39 +192,12 @@ class TestEmotionAnimator:
         c = a.get_body_color(QColor("#5B8DEF"))
         assert c.name().upper() == "#6B5B95"
 
-    def test_get_body_color_devotion_override(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.DEVOTION)
-        c = a.get_body_color(QColor("#5B8DEF"))
-        assert c.name().upper() == "#FF69B4"
-
-    def test_get_body_color_heroism_override(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.HEROISM)
-        c = a.get_body_color(QColor("#5B8DEF"))
-        assert c.name().upper() == "#FFD700"
-
-    def test_get_body_color_wonder_override(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.WONDER)
-        c = a.get_body_color(QColor("#5B8DEF"))
-        assert c.name().upper() == "#FFFFFF"
-
     def test_get_body_color_pathos_gray(self):
         a = EmotionAnimator()
         a.set_emotion(Emotion.PATHOS)
         c = a.get_body_color(QColor("#5B8DEF"))
         r, g, b = c.red(), c.green(), c.blue()
         assert r == g == b  # grayscale
-
-    def test_get_body_color_disgust_hue_shift(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.DISGUST)
-        c = a.get_body_color(QColor("#5B8DEF"))
-        base_h = QColor("#5B8DEF").hue()
-        disgust_h = c.hue()
-        # Hue should be shifted ~30 degrees toward green
-        assert 150 <= disgust_h <= 210 or base_h == disgust_h  # exact shift depends on HSV conversion
 
     def test_get_body_color_tranquility_semi_transparent(self):
         a = EmotionAnimator()
@@ -270,15 +207,6 @@ class TestEmotionAnimator:
 
     # ── Missing overlay tests (Gap 3) ─────────────────────────────────────
 
-    def test_get_overlay_wonder_flash(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.WONDER)
-        overlays = a.get_overlay()
-        assert len(overlays) == 1
-        kind, alpha = overlays[0]
-        assert kind == "flash"
-        assert alpha == 80
-
     # ── Missing particle emission tests (Gap 3) ────────────────────────────
 
     def test_update_creates_particles_for_fear(self):
@@ -287,21 +215,9 @@ class TestEmotionAnimator:
         a.update(33, 100, 200)
         assert len(a._particles.particles) > 0
 
-    def test_update_creates_particles_for_devotion(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.DEVOTION)
-        a.update(33, 100, 200)
-        assert len(a._particles.particles) > 0
-
     def test_update_no_particles_for_mirth(self):
         a = EmotionAnimator()
         a.set_emotion(Emotion.MIRTH)
-        a.update(33, 100, 200)
-        assert len(a._particles.particles) == 0
-
-    def test_update_no_particles_for_disgust(self):
-        a = EmotionAnimator()
-        a.set_emotion(Emotion.DISGUST)
         a.update(33, 100, 200)
         assert len(a._particles.particles) == 0
 
@@ -314,11 +230,7 @@ class TestEmotionAnimator:
             (Emotion.MIRTH, "#5B8DEF", "MIRTH - uses base color"),
             (Emotion.ANGER, "#E74C3C", "ANGER - override red"),
             (Emotion.FEAR, "#6B5B95", "FEAR - override purple"),
-            (Emotion.DISGUST, None, "DISGUST - hue shift"),
             (Emotion.PATHOS, None, "PATHOS - grayscale"),
-            (Emotion.DEVOTION, "#FF69B4", "DEVOTION - override pink"),
-            (Emotion.HEROISM, "#FFD700", "HEROISM - override gold"),
-            (Emotion.WONDER, "#FFFFFF", "WONDER - override white"),
             (Emotion.TRANQUILITY, None, "TRANQUILITY - semi-transparent"),
         ]
 
@@ -338,11 +250,7 @@ class TestEmotionAnimator:
             (Emotion.MIRTH, [], "MIRTH - no overlay"),
             (Emotion.ANGER, [("border", QColor("#E74C3C"), 2)], "ANGER - red border"),
             (Emotion.FEAR, [], "FEAR - no overlay"),
-            (Emotion.DISGUST, [], "DISGUST - no overlay"),
             (Emotion.PATHOS, [], "PATHOS - no overlay"),
-            (Emotion.DEVOTION, [], "DEVOTION - no overlay"),
-            (Emotion.HEROISM, [("aura", QColor("#FFD700"))], "HEROISM - golden aura"),
-            (Emotion.WONDER, [("flash", 80)], "WONDER - white flash"),
             (Emotion.TRANQUILITY, [], "TRANQUILITY - no overlay"),
         ]
 
@@ -383,11 +291,7 @@ class TestEmotionAnimator:
             (Emotion.MIRTH, 0, "MIRTH - no particles"),
             (Emotion.ANGER, 1, "ANGER - emits particles"),
             (Emotion.FEAR, 1, "FEAR - emits particles"),
-            (Emotion.DISGUST, 0, "DISGUST - no particles"),
             (Emotion.PATHOS, 0, "PATHOS - no particles"),
-            (Emotion.DEVOTION, 1, "DEVOTION - emits particles"),
-            (Emotion.HEROISM, 2, "HEROISM - emits 2 particles"),
-            (Emotion.WONDER, 0, "WONDER - no particles"),
             (Emotion.TRANQUILITY, 0, "TRANQUILITY - no particles"),
         ]
 
@@ -399,34 +303,11 @@ class TestEmotionAnimator:
             assert actual_count == expected_count, \
                 f"{description}: expected {expected_count} particles, got {actual_count}"
 
-    def test_navarasa_emotions_single_fire_decay(self):
-        """Test that single-fire emotions auto-decay to MIRTH."""
-        single_fire_emotions = [
-            (Emotion.HEROISM, 1000, "HEROISM - decays after 1s"),
-            (Emotion.WONDER, 800, "WONDER - decays after 0.8s"),
-            (Emotion.DISGUST, 3000, "DISGUST - decays after 3s"),
-        ]
-
-        for emotion, decay_time, description in single_fire_emotions:
-            a = EmotionAnimator()
-            a.set_emotion(emotion)
-            assert a._current == emotion, f"{description}: should start as {emotion.name}"
-
-            # Advance past decay time
-            a.update(decay_time + 100, 100, 100)
-            assert a._current == Emotion.MIRTH, \
-                f"{description}: should decay to MIRTH, got {a._current.name}"
-            assert a._elapsed_ms == 0, \
-                f"{description}: elapsed_ms should reset to 0 after decay"
-
     def test_navarasa_emotions_priority_order(self):
         """Test that navarasa emotions follow correct priority order in evaluation."""
         priority_order = [
             Emotion.FEAR,
-            Emotion.DISGUST,
-            Emotion.WONDER,
             Emotion.ANGER,
-            Emotion.DEVOTION,
             Emotion.PATHOS,
             Emotion.TRANQUILITY,
             Emotion.MIRTH,
@@ -494,13 +375,7 @@ class TestEmotionAnimator:
             (Emotion.FEAR, "Task Manager", 0, True, "FEAR triggered by Task Manager"),
             (Emotion.FEAR, "Activity Monitor", 0, True, "FEAR triggered by Activity Monitor"),
             (Emotion.FEAR, "Notepad", 0, False, "FEAR not triggered by Notepad"),
-            (Emotion.DISGUST, "youtube.com", 0, True, "DISGUST triggered by youtube"),
-            (Emotion.DISGUST, "reddit.com", 0, True, "DISGUST triggered by reddit"),
-            (Emotion.DISGUST, "google.com", 0, False, "DISGUST not triggered by google"),
-            (Emotion.WONDER, "", 0, True, "WONDER triggered by window switches"),
             (Emotion.ANGER, "", 0, True, "ANGER triggered by risky keyword"),
-            (Emotion.DEVOTION, "", 70, True, "DEVOTION triggered by high APM"),
-            (Emotion.DEVOTION, "", 50, False, "DEVOTION not triggered by normal APM"),
             (Emotion.PATHOS, "", 0, True, "PATHOS triggered by stale idle"),
             (Emotion.PATHOS, "", 10, False, "PATHOS not triggered with APM > 0"),
             (Emotion.TRANQUILITY, "code", 30, True, "TRANQUILITY triggered by coding"),
@@ -517,25 +392,10 @@ class TestEmotionAnimator:
                 triggered = any(kw.lower() in window_lower for kw in ["task manager", "activity monitor"])
                 assert triggered == should_trigger, f"{description}: expected {should_trigger}, got {triggered}"
 
-            elif emotion == Emotion.DISGUST:
-                # DISGUST is triggered by procrastination domains
-                triggered = any(domain in window_title.lower() for domain in ["youtube", "reddit", "tiktok"])
-                assert triggered == should_trigger, f"{description}: expected {should_trigger}, got {triggered}"
-
-            elif emotion == Emotion.WONDER:
-                # WONDER is triggered by rapid window switches
-                # This would require mocking _window_switch_count
-                pass  # Skip for now as it requires more complex mocking
-
             elif emotion == Emotion.ANGER:
                 # ANGER is triggered by risky keyword matches
                 # This would require mocking _last_risky_match
                 pass  # Skip for now as it requires more complex mocking
-
-            elif emotion == Emotion.DEVOTION:
-                # DEVOTION is triggered by high APM
-                triggered = apm > 60
-                assert triggered == should_trigger, f"{description}: expected {should_trigger}, got {triggered}"
 
             elif emotion == Emotion.PATHOS:
                 # PATHOS is triggered by stale idle with no APM
@@ -556,20 +416,14 @@ class TestEmotionAnimator:
         """Test that navarasa emotions follow correct priority order in evaluation."""
         # Based on _evaluate_emotion method:
         # 1. FEAR (Task Manager)
-        # 2. DISGUST (Procrastination sites)
-        # 3. WONDER (Rapid window switching)
-        # 4. ANGER (Risky keyword match)
-        # 5. DEVOTION (High APM > 60)
-        # 6. PATHOS (Stale idle >= 120s, no APM)
-        # 7. TRANQUILITY (Steady coding in IDE)
-        # 8. MIRTH (Default)
+        # 2. ANGER (Procrastination sites / risky keyword match)
+        # 3. PATHOS (Stale idle >= 120s, no APM)
+        # 4. TRANQUILITY (Steady coding in IDE)
+        # 5. MIRTH (Default)
 
         priority_order = [
             Emotion.FEAR,
-            Emotion.DISGUST,
-            Emotion.WONDER,
             Emotion.ANGER,
-            Emotion.DEVOTION,
             Emotion.PATHOS,
             Emotion.TRANQUILITY,
             Emotion.MIRTH,
@@ -591,12 +445,8 @@ class TestEmotionAnimator:
         test_transitions = [
             (Emotion.MIRTH, Emotion.ANGER),
             (Emotion.ANGER, Emotion.FEAR),
-            (Emotion.FEAR, Emotion.DISGUST),
-            (Emotion.DISGUST, Emotion.PATHOS),
-            (Emotion.PATHOS, Emotion.DEVOTION),
-            (Emotion.DEVOTION, Emotion.HEROISM),
-            (Emotion.HEROISM, Emotion.WONDER),
-            (Emotion.WONDER, Emotion.TRANQUILITY),
+            (Emotion.FEAR, Emotion.PATHOS),
+            (Emotion.PATHOS, Emotion.TRANQUILITY),
             (Emotion.TRANQUILITY, Emotion.MIRTH),
         ]
 
@@ -612,36 +462,14 @@ class TestEmotionAnimator:
             a.update(100, 0, 0)
             assert a._elapsed_ms == 100, f"Elapsed time should be updated for {to_emotion.name}"
 
-    def test_navarasa_emotion_duration_based_states(self):
-        """Test that duration-based navarasa emotions auto-exit correctly."""
-        # HEROISM, WONDER, and DISGUST are single-fire emotions with auto-decay
-        single_fire_emotions = [
-            (Emotion.HEROISM, 1000, "HEROISM"),
-            (Emotion.WONDER, 800, "WONDER"),
-            (Emotion.DISGUST, 3000, "DISGUST"),
-        ]
-
-        for emotion, decay_time, name in single_fire_emotions:
-            a = EmotionAnimator()
-            a.set_emotion(emotion)
-            assert a._current == emotion, f"Should start with {name}"
-
-            # Advance past decay time
-            a.update(decay_time + 100, 100, 100)
-            assert a._current == Emotion.MIRTH, \
-                f"{name} should decay to MIRTH, got {a._current.name}"
-            assert a._elapsed_ms == 0, \
-                f"{name} elapsed_ms should reset to 0 after decay"
-
     def test_navarasa_emotion_continuous_states(self):
         """Test that continuous navarasa emotions persist without auto-decay."""
-        # MIRTH, ANGER, FEAR, PATHOS, DEVOTION, TRANQUILITY are continuous states
+        # MIRTH, ANGER, FEAR, PATHOS, TRANQUILITY are continuous states
         continuous_emotions = [
             Emotion.MIRTH,
             Emotion.ANGER,
             Emotion.FEAR,
             Emotion.PATHOS,
-            Emotion.DEVOTION,
             Emotion.TRANQUILITY,
         ]
 
@@ -712,11 +540,7 @@ class TestEmotionAnimator:
         emotion_sequence = [
             Emotion.ANGER,
             Emotion.FEAR,
-            Emotion.DISGUST,
             Emotion.PATHOS,
-            Emotion.DEVOTION,
-            Emotion.HEROISM,
-            Emotion.WONDER,
             Emotion.TRANQUILITY,
             Emotion.MIRTH,
         ]
@@ -779,11 +603,7 @@ class TestMouthShapes:
             "MIRTH": "smile",
             "ANGER": "snarl",
             "FEAR": "tremble",
-            "DISGUST": "sneer",
             "PATHOS": "frown",
-            "DEVOTION": "smile",
-            "HEROISM": "grin",
-            "WONDER": "open",
             "TRANQUILITY": "flat",
         }
         for name, expected in mapping.items():

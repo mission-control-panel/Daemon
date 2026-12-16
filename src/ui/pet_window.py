@@ -2860,7 +2860,7 @@ class PetWindow(QWidget):
 
             if mode == "boredom":
                 # Local action only — no opencode
-                actions = ["PERIMETER", "shake", "spin", "look_away", "bounce"]
+                actions = ["PERIMETER", "shake", "spin", "look_away", "bounce", "wave", "nod", "stretch", "dance", "laugh", "power_up"]
                 import random
                 action = random.choice(actions)
                 if action == "PERIMETER":

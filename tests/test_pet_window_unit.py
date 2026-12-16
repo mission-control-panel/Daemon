@@ -965,3 +965,26 @@ def test_teleport_max_keeps_scaled_rect_on_screen(safe_pet_window, scale, monkey
     w._apply_action_positions()
     assert w._pet_rect().right() == w._screen_rect.right()
     assert w._pet_rect().bottom() == w._screen_rect.bottom()
+
+
+@pytest.mark.fast
+def test_boredom_pool_includes_new_actions(safe_pet_window):
+    import random
+    from types import SimpleNamespace
+    from src.pet_fsm import PetState
+
+    w = safe_pet_window
+    w._should_fire_autonomous = lambda mode: True
+    w._on_output_displayed = lambda engaged=False: None
+
+    seen = set()
+    random.seed(0)
+    for _ in range(200):
+        w._on_autonomous_trigger_fired(SimpleNamespace(data={"mode": "boredom"}))
+        seen.update(a.name for a in w._action_layer.get_active())
+        if w._fsm.current_state == PetState.PERIMETER:
+            seen.add("PERIMETER")
+            w._fsm.current_state = PetState.IDLE
+        w._action_layer.clear()
+
+    assert {"stretch", "dance", "laugh", "power_up"} <= seen

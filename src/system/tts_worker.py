@@ -24,11 +24,7 @@ EMOTION_PROSODY: dict[str, tuple[float, float]] = {
     "MIRTH": (1.12, 1.10),
     "ANGER": (1.08, 0.92),
     "FEAR": (1.18, 1.18),
-    "DISGUST": (0.92, 0.95),
     "PATHOS": (0.88, 0.94),
-    "DEVOTION": (0.98, 1.02),
-    "HEROISM": (1.05, 0.98),
-    "WONDER": (1.00, 1.08),
     "TRANQUILITY": (0.90, 0.97),
 }
 

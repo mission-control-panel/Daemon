@@ -1,5 +1,13 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-16 — Pet animations: emotion prune to 5, 4 new actions incl. Super Saiyan (branch task-74-pet-animations)
+
+- Emotions 9→5 basics (mirth/anger/fear/pathos/tranquility): disgust/devotion/heroism/wonder deleted (enum+profiles+TTS prosody); procrastination trigger remapped disgust→anger; wonder/devotion evaluator branches deleted; `_window_switch_count` chain kept for plugin context. Renderer heart-pupil code kept (plugin profiles may use it); `single_fire_decay_ms` machinery now dead — follow-up cleanup candidate.
+- New actions `power_up` (2200ms), `dance` (1800), `stretch` (1200), `laugh` (1400): constants-only durations, both `EXPRESSION_ACTIONS` registries synced. `power_up` = tremble buildup → scale burst + renderer gold aura/spiky hair/teal pupils while active (body color unchanged; inside pet transform like `look_away`); boredom pool widened (wave/nod/stretch/dance/laugh/power_up added). Screenshots exposed a latent crash: `_draw_overlay` passed float rect args to real QPainter (mock-painter tests masked it) — int-cast fix in `pet_renderer.py`.
+- Dev-only `scripts/render_pet_previews.py` renders 100 offscreen PNGs (emotions × primed, actions × 25/50/75%, states; positioned five annotated static) into gitignored `previews/`. Owner PNG sign-off obtained before merge (look approved as-is).
+- Verification: SDD per-task reviews + final whole-branch review (fix wave: unused import/stale comments); full suite **1206 passed, 2 skipped, 35.23s**; `generate_agent_docs --check` OK; `graphify update .` rebuilt (4712 nodes). NOT RUN: live GUI feel (boredom power_up frequency), packaged build/smoke.
+- Parked minors for follow-ups: laugh/power_up test pinning at peaks, hair test scans aura band too, DEVASTATED+power_up untested, hair alpha pop at p=0/1, script `_defaults` silent fallback.
+
 ## 2026-12-16 — Quota storm backoff (branch task-73-quota-backoff)
 
 - Post-release log forensics (Dec-13 evening packaged logs): from ~20:10 every LLM response was 0 chars (hundreds of parse_failed warnings, refills dead too) — root cause was free-model quota exhaustion (`AI.Error: Free usage limit reached` in serve log, 179 hits since Dec-11), NOT the new shared autonomous sessions (fresh instances + ephemeral refills failed identically). Defect exposed: empty/quota turns bypassed all backoff — autonomous tick re-fired a doomed request every cycle, and every error reset the shared session manager.
