@@ -466,3 +466,83 @@ def test_perimeter_speedlines_with_float_pet_coords():
     # Must not raise TypeError
     PetRenderer().render(painter, ctx)
     painter.end()
+
+
+def _render_for_power_up(qapp, state, with_power_up):
+    from PyQt6.QtGui import QImage, QPainter, QColor
+    from PyQt6.QtCore import QRect
+    from src.ui.pet_renderer import PetRenderer, RenderContext
+    from src.pet_fsm import PetState
+    from src.action_layer import ActiveAction
+
+    img = QImage(300, 300, QImage.Format.Format_ARGB32)
+    img.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(img)
+    stack = []
+    if with_power_up:
+        stack = [ActiveAction(name="power_up", duration_ms=1000, elapsed_ms=500)]
+    ctx = RenderContext(
+        state=state, pet_x=100, pet_y=100,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0.0,
+        wander_direction=1, bubble_text="", drag_velocity_x=0.0,
+        scale=1.0, action_stack=stack,
+        screen_rect=QRect(0, 0, 300, 300),
+    )
+    try:
+        PetRenderer().render(painter, ctx)
+    finally:
+        painter.end()
+    return img
+
+
+def _count_pixels(img, x0, y0, x1, y1, pred):
+    n = 0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            c = img.pixelColor(x, y)
+            if pred(c.red(), c.green(), c.blue()):
+                n += 1
+    return n
+
+
+def _is_gold(r, g, b):
+    return r > 200 and g > 170 and b < 90
+
+
+def _is_teal(r, g, b):
+    return r < 80 and g > 170 and b > 170
+
+
+def test_power_up_draws_gold_hair_above_body(qapp):
+    from src.pet_fsm import PetState
+
+    img = _render_for_power_up(qapp, PetState.IDLE, True)
+    # Region strictly above the body rect (pet_y=100): core hair/aura sit here.
+    gold = _count_pixels(img, 100, 40, 140, 100, _is_gold)
+    assert gold > 0
+
+
+def test_power_up_no_gold_without_action(qapp):
+    from src.pet_fsm import PetState
+
+    img = _render_for_power_up(qapp, PetState.IDLE, False)
+    gold = _count_pixels(img, 100, 40, 140, 100, _is_gold)
+    assert gold == 0
+
+
+def test_power_up_teal_pupils_and_sleep_eyes_unchanged(qapp):
+    from src.pet_fsm import PetState
+    from src.constants import PET_WIDTH, PET_HEIGHT
+
+    cx, cy = 100 + PET_WIDTH // 2, 100 + PET_HEIGHT // 2
+    # Eye band: pupils sit ~11px above centre, ±6px horizontally (scaled).
+    x0, x1 = cx - 15, cx + 15
+    y0, y1 = cy - 20, cy - 5
+
+    img = _render_for_power_up(qapp, PetState.IDLE, True)
+    teal = _count_pixels(img, x0, y0, x1, y1, _is_teal)
+    assert teal > 0
+
+    # SLEEP early-return eye path: renders without error, no teal pupils.
+    sleep_img = _render_for_power_up(qapp, PetState.SLEEP, True)
+    assert _count_pixels(sleep_img, x0, y0, x1, y1, _is_teal) == 0
