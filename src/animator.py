@@ -87,11 +87,7 @@ class Emotion(Enum):
     MIRTH = "mirth"
     ANGER = "anger"
     FEAR = "fear"
-    DISGUST = "disgust"
     PATHOS = "pathos"
-    DEVOTION = "devotion"
-    HEROISM = "heroism"
-    WONDER = "wonder"
     TRANQUILITY = "tranquility"
 
 
@@ -161,53 +157,12 @@ EMOTION_PROFILES: dict[Emotion, EmotionProfile] = {
         particle_color="#8888FF", # Light blue sweat
         particle_gravity=0.1
     ),
-    Emotion.DISGUST: EmotionProfile(
-        name="disgust",
-        color_hue_shift=-30,
-        pupil_offset_x=2.0,
-        brow_angle=10.0,
-        mouth_shape="sneer",
-        single_fire_decay_ms=3000
-    ),
     Emotion.PATHOS: EmotionProfile(
         name="pathos",
         # Sine wave pulsing opacity between 0.6 and 0.9
         opacity_func=lambda t: 0.75 + 0.15 * math.sin(t * math.pi / 1000),
         brow_angle=-15.0,
         mouth_shape="frown",
-    ),
-    Emotion.DEVOTION: EmotionProfile(
-        name="devotion",
-        color_override="#FF69B4",
-        pupil_shape="heart",
-        mouth_shape="smile",
-        particle_count=1,
-        particle_color="#FF69B4"
-    ),
-    Emotion.HEROISM: EmotionProfile(
-        name="heroism",
-        color_override="#FFD700",
-        pupil_color_override="#FFD700",
-        pupil_scale=1.2,
-        brow_angle=15.0,
-        mouth_shape="grin",
-        overlay_kind="aura",
-        overlay_color="#FFD700",
-        overlay_alpha_func=lambda t: 80,
-        particle_count=2,
-        particle_color="#FFD700",
-        single_fire_decay_ms=1000
-    ),
-    Emotion.WONDER: EmotionProfile(
-        name="wonder",
-        color_override="#FFFFFF",
-        # 1-frame glitch: opacity drops to 0 halfway through the 800ms WONDER state
-        opacity_func=lambda t: 0.0 if 380 < t < 420 else 1.0,
-        pupil_scale=1.5,
-        mouth_shape="open",
-        overlay_kind="flash",
-        overlay_alpha_func=lambda t: 80,
-        single_fire_decay_ms=800
     ),
     Emotion.TRANQUILITY: EmotionProfile(
         name="tranquility",

@@ -595,22 +595,14 @@ class BehaviorController:
             if kw.lower() in window:
                 return Emotion.FEAR
 
-        # DISGUST: Procrastination sites
+        # ANGER: Procrastination sites
         for domain in PROCRASTINATION_DOMAINS:
             if domain in window:
-                return Emotion.DISGUST
-
-        # WONDER: Rapid window switching
-        if self._window_switch_count >= RAPID_WINDOW_SWITCH_THRESHOLD:
-            return Emotion.WONDER
+                return Emotion.ANGER
 
         # ANGER: Risky keyword match
         if self._last_risky_match:
             return Emotion.ANGER
-
-        # DEVOTION: High APM (> 60)
-        if self._current_apm > 60:
-            return Emotion.DEVOTION
 
         # PATHOS: Stale idle (>= 120s, no APM)
         if self._idle_seconds >= 120 and self._current_apm == 0:

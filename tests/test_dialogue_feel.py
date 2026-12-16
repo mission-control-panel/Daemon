@@ -49,6 +49,7 @@ def test_clean_speech_text_for_tts():
 
 
 def test_emotion_prosody_map():
+    assert set(EMOTION_PROSODY) == {"MIRTH", "ANGER", "FEAR", "PATHOS", "TRANQUILITY"}
     assert EMOTION_PROSODY["MIRTH"][0] > 1.0 and EMOTION_PROSODY["MIRTH"][1] > 1.0
     assert EMOTION_PROSODY["PATHOS"][0] < 1.0
     assert EMOTION_PROSODY["TRANQUILITY"][0] < 1.0
