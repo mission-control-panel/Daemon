@@ -135,7 +135,7 @@ class ProviderGateway:
                           error: ProviderError) -> FallbackDecision:
         target = self.fallback
         if (target != request.provider and target and self.can_attempt(target)
-                and error.code in {"timeout", "parse_failed", "unavailable", "connection"}):
+                and error.code in {"timeout", "parse_failed", "unavailable", "connection", "quota_exceeded"}):
             return FallbackDecision(True, target, f"{request.provider}:{error.code}")
         return FallbackDecision(False, None, f"{request.provider}:{error.code}")
 
