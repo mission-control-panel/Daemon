@@ -195,12 +195,13 @@ class MCPServerThread(QThread):
         import uvicorn
         # log_config=None: windowed exe has sys.stdout=None; uvicorn's default
         # dictConfig (ext://sys.stdout) raises ValueError there. Daemon owns logging.
+        asgi = app.combined_app() if hasattr(app, "combined_app") else app.sse_app()
         config = uvicorn.Config(
-            app.sse_app(), host=host, port=port, log_level="error", log_config=None
+            asgi, host=host, port=port, log_level="error", log_config=None
         )
         self._uvicorn_server = uvicorn.Server(config)
         try:
-            logger.info("Starting MCPServer SSE server on %s:%d", host, port)
+            logger.info("Starting MCP server on %s:%d (streamable-http + sse)", host, port)
             self._uvicorn_server.run()
         except Exception as e:
             logger.error("MCPServer SSE server error: %s", e)
@@ -248,34 +249,71 @@ def _create_fastmcp_app(server_thread, host: str = "127.0.0.1", port: int = 4097
     # DNS-rebinding guard: a web page whose domain resolves to 127.0.0.1
     # would otherwise reach these tools same-origin from the browser.
     # Browsers always send Host; reject any non-loopback Host header.
-    _orig_sse_app = app.sse_app
+    # Pure ASGI (not BaseHTTPMiddleware): BaseHTTPMiddleware breaks the
+    # streamable-http session manager's task-group/lifespan context.
+    def _host_allowed(host_hdr: bytes) -> bool:
+        name = host_hdr.decode("latin-1", "ignore").strip().lower()
+        if name.startswith("["):
+            name = name[1:].split("]", 1)[0]
+        else:
+            name = name.split(":", 1)[0]
+        return name in {"127.0.0.1", "localhost", "::1", "testserver"}
 
-    def _guarded_sse_app():
-        inner = _orig_sse_app()
+    class _HostGuardASGI:
+        def __init__(self, inner):
+            self.inner = inner
+            # Preserve Starlette app attributes used by tests/introspection.
+            self.routes = getattr(inner, "routes", None)
+            self.router = getattr(inner, "router", None)
 
-        async def _host_guard(scope, receive, send):
-            if scope.get("type") == "http":
-                host = b""
+        async def __call__(self, scope, receive, send):
+            if scope.get("type") in ("http", "websocket"):
+                host_hdr = b""
                 for key, value in scope.get("headers", []):
                     if key.lower() == b"host":
-                        host = value
+                        host_hdr = value
                         break
-                if host:
-                    name = host.decode("latin-1").strip().lower()
-                    if name.startswith("["):
-                        name = name[1:].split("]", 1)[0]
-                    else:
-                        name = name.split(":", 1)[0]
-                    if name not in {"127.0.0.1", "localhost", "::1", "testserver"}:
+                if host_hdr and not _host_allowed(host_hdr):
+                    if scope.get("type") == "http":
                         await send({"type": "http.response.start", "status": 403,
                                     "headers": [(b"content-type", b"text/plain")]})
                         await send({"type": "http.response.body", "body": b"Forbidden host"})
-                        return
-            await inner(scope, receive, send)
+                    return
+            await self.inner(scope, receive, send)
 
-        return _host_guard
+    def _apply_host_guard(asgi_app):
+        if isinstance(asgi_app, _HostGuardASGI):
+            return asgi_app
+        return _HostGuardASGI(asgi_app)
+
+    _orig_sse_app = app.sse_app
+    _orig_streamable_http_app = app.streamable_http_app
+
+    def _guarded_sse_app():
+        return _apply_host_guard(_orig_sse_app())
+
+    def _guarded_streamable_http_app():
+        return _apply_host_guard(_orig_streamable_http_app())
+
+    def _combined_app():
+        """Expose both transports: modern streamable-http (/mcp) and legacy SSE (/sse).
+
+        OpenCode v2 remote MCP uses streamable-http; the in-process daemon
+        client historically used SSE. Serving both keeps old clients working
+        while making the server discoverable to OpenCode.
+        """
+        http_app = _orig_streamable_http_app()
+        sse_app = _orig_sse_app()
+        seen = {getattr(r, "path", None) for r in http_app.routes}
+        for route in sse_app.routes:
+            if getattr(route, "path", None) not in seen:
+                http_app.routes.append(route)
+                seen.add(getattr(route, "path", None))
+        return _apply_host_guard(http_app)
 
     app.sse_app = _guarded_sse_app
+    app.streamable_http_app = _guarded_streamable_http_app
+    app.combined_app = _combined_app
 
     # Simple local observability: metrics/health on the same port as MCP.
     # (No external Prometheus/Grafana needed; metrics stay on loopback.)
