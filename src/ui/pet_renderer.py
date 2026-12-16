@@ -520,7 +520,7 @@ class PetRenderer:
             color, width = overlay[1], overlay[2]
             painter.setPen(QPen(QColor(color), width))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(px, py, sw, sh,
+            painter.drawRoundedRect(int(px), int(py), int(sw), int(sh),
                                     PET_CORNER_RADIUS * ctx.scale,
                                     PET_CORNER_RADIUS * ctx.scale)
 
@@ -538,7 +538,7 @@ class PetRenderer:
             c.setAlpha(alpha)
             painter.setBrush(QBrush(c))
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawRoundedRect(px, py, sw, sh,
+            painter.drawRoundedRect(int(px), int(py), int(sw), int(sh),
                                     PET_CORNER_RADIUS * ctx.scale,
                                     PET_CORNER_RADIUS * ctx.scale)
 
