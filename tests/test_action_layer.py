@@ -85,8 +85,9 @@ def test_new_actions_registered_and_synced():
 
 def test_dance_bounces_and_rocks():
     d = 1800
-    assert _tr("dance", d // 8, d).oy < 0
-    assert _tr("dance", d // 4, d).rot != 0
+    peak = _tr("dance", d // 8, d)  # sin(pi/2)=1: full bounce + full rock
+    assert peak.oy == pytest.approx(-10)
+    assert peak.rot == pytest.approx(12)
 
 def test_stretch_elongates_at_midpoint():
     d = 1200
