@@ -93,7 +93,7 @@ class PetRenderer:
         if pu is not None:
             p = min(1.0, pu.elapsed_ms / max(pu.duration_ms, 1))
             aura = QColor("#FFD700")
-            aura.setAlpha(int(140 * math.sin(p * math.pi)))
+            aura.setAlpha(int(140 * (math.sin(p * math.pi) + 0.05)))
             painter.setBrush(QBrush(aura))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(QPointF(0, 0), hw * 1.4, hh * 1.5)

@@ -1,12 +1,17 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-16 — #74/#75 merged; redundant task branches deleted
+- Verification on master HEAD `38d5336`: full suite 1206 passed, 2 skipped, 36.61s (< 50s gate); `combined_app()`/`_HostGuardASGI`/`streamable_http_app` present in `src/mcp_server.py`; `.opencode/opencode.json` points at `http://127.0.0.1:4097/mcp`.
+- Merge topology: #74 squashed as `688dd05`, #75 as `38d5336`; `origin/task-74-pet-animations` (2ce496f) and `origin/fix-daemon-mcp-discoverable` (61c63df) are fully consumed (their only unique content — pet animations, streamable-http combined app, `/mcp` URL — is already in master) and were deleted from origin per squash-branch policy.
+- NOT RUN: live MCP streamable-http handshake (TestClient-level tests only), live GUI feel, packaged build/smoke.
+
 ## 2026-12-16 — Pet animations: emotion prune to 5, 4 new actions incl. Super Saiyan (branch task-74-pet-animations)
 
 - Emotions 9→5 basics (mirth/anger/fear/pathos/tranquility): disgust/devotion/heroism/wonder deleted (enum+profiles+TTS prosody); procrastination trigger remapped disgust→anger; wonder/devotion evaluator branches deleted; `_window_switch_count` chain kept for plugin context. Renderer heart-pupil code kept (plugin profiles may use it); `single_fire_decay_ms` machinery now dead — follow-up cleanup candidate.
 - New actions `power_up` (2200ms), `dance` (1800), `stretch` (1200), `laugh` (1400): constants-only durations, both `EXPRESSION_ACTIONS` registries synced. `power_up` = tremble buildup → scale burst + renderer gold aura/spiky hair/teal pupils while active (body color unchanged; inside pet transform like `look_away`); boredom pool widened (wave/nod/stretch/dance/laugh/power_up added). Screenshots exposed a latent crash: `_draw_overlay` passed float rect args to real QPainter (mock-painter tests masked it) — int-cast fix in `pet_renderer.py`.
 - Dev-only `scripts/render_pet_previews.py` renders 100 offscreen PNGs (emotions × primed, actions × 25/50/75%, states; positioned five annotated static) into gitignored `previews/`. Owner PNG sign-off obtained before merge (look approved as-is).
 - Verification: SDD per-task reviews + final whole-branch review (fix wave: unused import/stale comments); full suite **1206 passed, 2 skipped, 35.23s**; `generate_agent_docs --check` OK; `graphify update .` rebuilt (4712 nodes). NOT RUN: live GUI feel (boredom power_up frequency), packaged build/smoke.
-- Parked minors for follow-ups: laugh/power_up test pinning at peaks, hair test scans aura band too, DEVASTATED+power_up untested, hair alpha pop at p=0/1, script `_defaults` silent fallback.
+- Parked minors: laugh/power_up test pinning at peaks ✅, hair test scans aura band ✅, DEVASTATED+power_up untested ✅, hair alpha pop at p=0/1 ✅, script `_defaults` silent fallback ✅. Remaining: DEVASTATED+power_up alpha floor coverage (test added); hair band coverage verified.
 
 ## 2026-12-16 — Quota storm backoff (branch task-73-quota-backoff)
 

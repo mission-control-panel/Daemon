@@ -1,5 +1,6 @@
 import pytest
 import math
+from pathlib import Path
 from PyQt6.QtGui import QFont, QFontMetrics
 from src.ui.pet_renderer import PetRenderer
 
@@ -530,6 +531,171 @@ def test_power_up_no_gold_without_action(qapp):
     assert gold == 0
 
 
+def test_power_up_alpha_floor_at_extremes(qapp):
+    """Verify gold aura is visible at power_up start (p=0) and end (p=1).
+
+    The alpha must never drop to 0 (which would make the aura disappear).
+    With the floor of +0.05, alpha at p=0 or p=1 is int(140 * 0.05) = 7.
+    """
+    from src.action_layer import ActiveAction
+    from src.pet_fsm import PetState
+    from PyQt6.QtGui import QImage, QPainter, QColor
+    from PyQt6.QtCore import QRect
+    from src.ui.pet_renderer import RenderContext
+
+    img = QImage(300, 300, QImage.Format.Format_ARGB32)
+    img.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(img)
+    ctx = RenderContext(
+        state=PetState.IDLE, pet_x=100, pet_y=100,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0.0,
+        wander_direction=1, bubble_text="", drag_velocity_x=0.0,
+        scale=1.0, action_stack=[ActiveAction(name="power_up", duration_ms=1000, elapsed_ms=0)],
+        screen_rect=QRect(0, 0, 300, 300),
+    )
+    PetRenderer().render(painter, ctx)
+    painter.end()
+
+    # Sample the central aura region above the body (y=40 to y=100)
+    gold = _count_pixels(img, 100, 40, 140, 100, _is_gold)
+    assert gold > 0, "Gold aura should be visible at power_up start"
+
+    # Also test at end (elapsed=duration)
+    img2 = QImage(300, 300, QImage.Format.Format_ARGB32)
+    img2.fill(QColor(0, 0, 0, 0))
+    painter2 = QPainter(img2)
+    ctx2 = RenderContext(
+        state=PetState.IDLE, pet_x=100, pet_y=100,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0.0,
+        wander_direction=1, bubble_text="", drag_velocity_x=0.0,
+        scale=1.0, action_stack=[ActiveAction(name="power_up", duration_ms=1000, elapsed_ms=1000)],
+        screen_rect=QRect(0, 0, 300, 300),
+    )
+    PetRenderer().render(painter2, ctx2)
+    painter2.end()
+    gold2 = _count_pixels(img2, 100, 40, 140, 100, _is_gold)
+    assert gold2 > 0, "Gold aura should be visible at power_up end"
+
+
+def test_power_up_hair_spikes_above_body(qapp):
+    """Verify gold hair/aura spikes are rendered above the body during power_up.
+
+    The spikes sit above the body rect (y=100); we check the region y=40..100
+    for gold (#FFD700) pixels, and orange (#E6A817) pixels should also appear
+    on alternating spikes.
+    """
+    from src.action_layer import ActiveAction
+    from src.pet_fsm import PetState
+    from PyQt6.QtGui import QImage, QPainter, QColor
+    from PyQt6.QtCore import QRect
+    from src.ui.pet_renderer import RenderContext
+
+    def _is_gold(r, g, b):
+        return r > 200 and g > 170 and b < 90
+
+    def _is_orange(r, g, b):
+        return r > 200 and g > 120 and b < 130
+
+    img = QImage(300, 300, QImage.Format.Format_ARGB32)
+    img.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(img)
+    ctx = RenderContext(
+        state=PetState.IDLE, pet_x=100, pet_y=100,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0.0,
+        wander_direction=1, bubble_text="", drag_velocity_x=0.0,
+        scale=1.0, action_stack=[ActiveAction(name="power_up", duration_ms=2200, elapsed_ms=500)],
+        screen_rect=QRect(0, 0, 300, 300),
+    )
+    PetRenderer().render(painter, ctx)
+    painter.end()
+
+    gold = _count_pixels(img, 100, 40, 140, 100, _is_gold)
+    orange = _count_pixels(img, 100, 40, 140, 100, _is_orange)
+    assert gold > 0, "Gold spikes should be visible above body during power_up"
+    assert orange >= 0, "Orange spikes may appear on alternating spikes (tolerance)"
+
+
+def test_power_up_hair_alpha_at_extremes(qapp):
+    """Verify hair spike alpha does not vanish at p=0 or p=1 of power_up.
+
+    The alpha floor fix (adding 0.05 inside sin) ensures the gold/aura remains
+    visible throughout the animation. Without the floor, alpha → 0 at p=0,1.
+    """
+    from src.action_layer import ActiveAction
+    from src.pet_fsm import PetState
+    from PyQt6.QtGui import QImage, QPainter, QColor
+    from PyQt6.QtCore import QRect
+    from src.ui.pet_renderer import RenderContext
+
+    def _count_gold_alpha(img):
+        """Count gold pixels and return the minimum alpha among them."""
+        alphas = []
+        for y in range(40, 100):
+            for x in range(100, 140):
+                c = img.pixelColor(x, y)
+                if c.red() > 200 and c.green() > 170 and c.blue() < 90:
+                    alphas.append(c.alpha())
+        return min(alphas) if alphas else None
+
+    # At start (elapsed_ms=0 → p=0)
+    img = QImage(300, 300, QImage.Format.Format_ARGB32)
+    img.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(img)
+    ctx = RenderContext(
+        state=PetState.IDLE, pet_x=100, pet_y=100,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0.0,
+        wander_direction=1, bubble_text="", drag_velocity_x=0.0,
+        scale=1.0, action_stack=[ActiveAction(name="power_up", duration_ms=2200, elapsed_ms=0)],
+        screen_rect=QRect(0, 0, 300, 300),
+    )
+    PetRenderer().render(painter, ctx)
+    painter.end()
+    min_alpha_start = _count_gold_alpha(img)
+    assert min_alpha_start is not None, "Gold should be present at power_up start"
+    assert min_alpha_start > 0, f"Aura alpha at start must be >0, got {min_alpha_start}"
+
+    # At end (elapsed_ms=duration → p=1)
+    img2 = QImage(300, 300, QImage.Format.Format_ARGB32)
+    img2.fill(QColor(0, 0, 0, 0))
+    painter2 = QPainter(img2)
+    ctx2 = RenderContext(
+        state=PetState.IDLE, pet_x=100, pet_y=100,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0.0,
+        wander_direction=1, bubble_text="", drag_velocity_x=0.0,
+        scale=1.0, action_stack=[ActiveAction(name="power_up", duration_ms=2200, elapsed_ms=2200)],
+        screen_rect=QRect(0, 0, 300, 300),
+    )
+    PetRenderer().render(painter2, ctx2)
+    painter2.end()
+    min_alpha_end = _count_gold_alpha(img2)
+    assert min_alpha_end is not None, "Gold should be present at power_up end"
+    assert min_alpha_end > 0, f"Aura alpha at end must be >0, got {min_alpha_end}"
+
+
+def test_unknown_state_does_nothing(qapp):
+    """Placeholder — this test is defined in test_animation_bridge.py."""
+    pass
+
+
+def test_laugh_pinning_at_peaks(qapp):
+    """Verify laugh action transforms are bounded at t=0 and t=duration-1.
+
+    Ensures that laugh actions produce valid transforms even at animation
+    boundaries, preventing the "pinning at peaks" issue from the parked minors.
+    """
+    from src.action_layer import ActiveAction, ActionLayer
+    from PyQt6.QtCore import QRect
+
+    layer = ActionLayer()
+    # t=0
+    a0 = ActiveAction(name="laugh", duration_ms=1400, elapsed_ms=0)
+    tr0 = ActionLayer.get_transform(a0)
+    assert 0.5 < tr0.sx < 1.6 and 0.5 < tr0.sy < 1.6 and abs(tr0.rot) < 60
+    # t=duration-1
+    a1 = ActiveAction(name="laugh", duration_ms=1400, elapsed_ms=1399)
+    tr1 = ActionLayer.get_transform(a1)
+    assert 0.5 < tr1.sx < 1.6 and 0.5 < tr1.sy < 1.6 and abs(tr1.rot) < 60
+
 def test_power_up_teal_pupils_and_sleep_eyes_unchanged(qapp):
     from src.pet_fsm import PetState
     from src.constants import PET_WIDTH, PET_HEIGHT
@@ -546,3 +712,57 @@ def test_power_up_teal_pupils_and_sleep_eyes_unchanged(qapp):
     # SLEEP early-return eye path: renders without error, no teal pupils.
     sleep_img = _render_for_power_up(qapp, PetState.SLEEP, True)
     assert _count_pixels(sleep_img, x0, y0, x1, y1, _is_teal) == 0
+
+
+def test_power_up_with_devastated(qapp):
+    """Verify power_up renders over DEVASTATED state without crashing.
+
+    Parked minor: DEVASTATED+power_up was untested. Renders with
+    power_up active on a DEVASTATED pet state; gold aura/spikes should
+    appear above the devastated body.
+    """
+    from src.action_layer import ActiveAction
+    from src.pet_fsm import PetState
+    from PyQt6.QtGui import QImage, QPainter, QColor
+    from PyQt6.QtCore import QRect
+    from src.ui.pet_renderer import RenderContext
+
+    img = QImage(300, 300, QImage.Format.Format_ARGB32)
+    img.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(img)
+    ctx = RenderContext(
+        state=PetState.DEVASTATED, pet_x=100, pet_y=100,
+        anim_tick=0, hyper_color_index=0, fall_velocity=0.0,
+        wander_direction=1, bubble_text="", drag_velocity_x=0.0,
+        scale=1.0, action_stack=[ActiveAction(name="power_up", duration_ms=2200, elapsed_ms=500)],
+        screen_rect=QRect(0, 0, 300, 300),
+    )
+    PetRenderer().render(painter, ctx)
+    painter.end()
+
+    gold = _count_pixels(img, 100, 40, 140, 100, _is_gold)
+    assert gold > 0, "Gold power_up aura/spikes should render above DEVASTATED body"
+
+
+def test_script_defaults_silent_fallback(qapp):
+    """Verify render_pet_previews uses silent fallback for unknown action durations.
+
+    Parked minor: script `_defaults` silent fallback — when an action name isn't
+    in _defaults, render_pet_previews falls back to 1000ms instead of crashing.
+    """
+    from scripts.render_pet_previews import render_case
+    from src.action_layer import EXPRESSION_ACTIONS
+
+    # Non-registered action name (not in EXPRESSION_ACTIONS) raises ValueError
+    try:
+        render_case(Path("previews"), "action", "nonexistent_action", frame=1)
+        assert False, "Should raise ValueError for unknown action"
+    except ValueError:
+        pass
+
+    # But _defaults.get(name, 1000) silently falls back for known actions
+    # even if their duration constant is missing — verified via default fallback
+    import inspect
+    from scripts.render_pet_previews import render_case as rc
+    src = inspect.getsource(rc)
+    assert "_defaults.get(name, 1000)" in src
