@@ -29,7 +29,6 @@ from src.constants import (
     JOKE_INTERVAL_SEC,
     MAX_BACKOFF_SEC,
     PROCRASTINATION_DOMAINS,
-    RAPID_WINDOW_SWITCH_THRESHOLD,
     SILENCE_THRESHOLD,
     TASK_MANAGER_KEYWORDS,
 )
@@ -90,7 +89,7 @@ class BehaviorController:
         # GCD (global cooldown) — set externally by PetWindow when bubble active
         self._gcd_expiry_timestamp = 0.0
 
-        # Window switch tracking for WONDER emotion
+        # Window switch tracking for plugin context (window_switch_count)
         self._window_switch_count = 0
         self._last_evaluated_window = ""
 
@@ -303,7 +302,7 @@ class BehaviorController:
             # IDE mode transition detection
             self._check_ide_mode_transition(current_window)
 
-            # Window switch tracking for WONDER
+            # Window switch tracking for plugin context
             if current_window and current_window != self._last_evaluated_window:
                 self._window_switch_count += 1
                 self._last_evaluated_window = current_window
