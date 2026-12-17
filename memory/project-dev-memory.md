@@ -1,5 +1,12 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-17 — #76 merged: aura alpha floor + debounce guard + live MCP handshake tests (squash `7b8498d`)
+- Merged `task-77-followups` as PR #76 → master `7b8498d`. Contents: power_up gold aura alpha floor (`int(140 * (sin(p*pi)+0.05))`, alpha=7 at p=0/1 extremes), `_typing_buffer` None guard in `_on_typing_debounce` (fixed repeated AttributeError crash-dump spam), dead `single_fire_decay_ms` removal from `src/animator.py`, `tests/test_pet_renderer.py` +220 lines, new `tests/test_mcp_live_handshake.py` (7 live tests, skipif on /health when server down), `docs/generated/agent-tables.md` regenerated.
+- CI trap hit + fixed on the branch: first revision of the live-handshake tests imported `httpx` — not in `requirements.txt` (project dep is `requests`) → CI collection error `ModuleNotFoundError: No module named 'httpx'`, whole suite aborted. Rewrote on `requests`; skipif guard still auto-skips 7 tests when no server on 4097. Lesson: live-endpoint tests must import only deps that are in `requirements.txt`.
+- Verification: branch full suite **1213 passed, 9 skipped, 40.00s** (< 50s gate; 9 = 7 live-handshake + 2 pre-existing). CI green on head `45df3f3` (full suite 1m19s wall, gitleaks + policy validator pass). Local wall times 52–57s while the live daemon was running on the machine — quiet-env runs are ~40–45s.
+- Git hygiene: local master had 3 unpushed commits with one malformed commit message; reparented onto `task-77-followups`, amended the bad message, reset local master to origin, PR flow, squash-merge, branch deleted (local + remote).
+- NOT RUN: live GUI feel (boredom power_up frequency), packaged build/smoke.
+
 ## 2026-12-16 — power_up aura alpha floor + parked minors closed; MCP live handshake tests added
 - `src/ui/pet_renderer.py`: gold power_up aura alpha now `int(140 * (sin(p*pi) + 0.05))` — alpha no longer drops to 0 at p=0/p=1 (alpha=7 at extremes). Squashed to master as `3814520` (branch `task-76-alpha-floor` deleted).
 - `tests/test_pet_renderer.py` +220 lines: power_up alpha floor at extremes, hair spikes, DEVASTATED+power_up, teal pupils, laugh/power_up transform pinning, script `_defaults` silent fallback; `tests/test_mcp_live_handshake.py` (7 live tests, requires MCP server on 127.0.0.1:4097, host guard enforced: non-loopback Host → 403).
