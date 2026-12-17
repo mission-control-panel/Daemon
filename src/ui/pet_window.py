@@ -3379,6 +3379,8 @@ class PetWindow(QWidget):
         logger.info("[DATA] add_diary_entry -> diary now %d entries", len(self._diary_store.get_entries()))
 
     def _on_typing_debounce(self) -> None:
+        if not self._typing_buffer:
+            return
         typing_content = self._typing_buffer.get_context() or ""
         lower = typing_content.lower()
 

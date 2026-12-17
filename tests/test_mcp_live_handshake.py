@@ -2,13 +2,27 @@
 
 These tests verify the host guard rejects non-loopback Host headers.
 Run against a running MCP server: python -m pytest tests/test_mcp_live_handshake.py -v
+Skipped automatically when the MCP server is not running on port 4097.
 """
-import json
 import pytest
 import httpx
 
 
 BASE_URL = "http://127.0.0.1:4097"
+
+
+def _server_running():
+    try:
+        resp = httpx.get(BASE_URL + "/health", timeout=2.0)
+        return resp.status_code in (200, 403, 503)
+    except httpx.HTTPError:
+        return False
+
+
+pytestmark = pytest.mark.skipif(
+    not _server_running(),
+    reason="MCP server not running on 127.0.0.1:4097 (start app with `py daemon.py`)",
+)
 
 
 class TestLiveMCPHandshake:
