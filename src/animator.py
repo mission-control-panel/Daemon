@@ -124,9 +124,6 @@ class EmotionProfile:
     particle_drift_x: float = 0.0 
     particle_lifetime_ticks: int = 30
     
-    # Misc
-    single_fire_decay_ms: int = 0
-
 
 # ── Emotion Profile Registry (the single source of truth) ───────────────
 
@@ -199,16 +196,11 @@ class EmotionAnimator:
         self._elapsed_ms = elapsed_ms
 
     def update(self, dt_ms: int, pet_x: int, pet_y: int) -> None:
-        """Advance particle physics and check single-fire decay."""
+        """Advance particle physics."""
         self._elapsed_ms += dt_ms
         self._particles.update(dt_ms)
 
         profile = EMOTION_PROFILES[self._current]
-
-        # Single-fire auto-decay
-        if profile.single_fire_decay_ms and self._elapsed_ms >= profile.single_fire_decay_ms:
-            self._current = Emotion.MIRTH
-            self._elapsed_ms = 0
 
         # Emit per-update particles
         if profile.particle_count > 0 and profile.particle_color:
