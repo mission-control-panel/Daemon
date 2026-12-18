@@ -7,10 +7,10 @@ Note: text_updated is now emitted by the 50ms debounce timer on timeout,
 not immediately on each keystroke. Tests that check emission counts must
 wait for the timer or use processEvents + timer interval.
 """
-import time
 import pytest
 from collections import deque
 from pynput.keyboard import Key, KeyCode
+from PyQt6.QtCore import QEventLoop, QTimer
 
 
 def _make_buffer():
@@ -18,12 +18,19 @@ def _make_buffer():
     return TypingBuffer()
 
 
-def _flush_events(qapp):
-    """Process Qt events for enough time for debounce timer (50ms) to fire."""
-    start = time.monotonic()
-    while time.monotonic() - start < 0.08:  # 80ms > 50ms debounce
-        qapp.processEvents()
-        time.sleep(0.005)
+def _flush_events(qapp, ms: float = 100.0):
+    """Pump a bounded nested event loop so the 50ms debounce timer fires.
+
+    Manual processEvents() loops do not reliably wake due timers (Qt posts
+    timer wakeups to a running QEventLoop), which made emission-count
+    asserts flake. A nested exec() guarantees the timer is delivered.
+    """
+    loop = QEventLoop()
+    stopper = QTimer()
+    stopper.setSingleShot(True)
+    stopper.timeout.connect(loop.quit)
+    stopper.start(int(ms))
+    loop.exec()
 
 
 class TestTypingBuffer:
