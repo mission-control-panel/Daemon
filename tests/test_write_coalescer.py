@@ -100,7 +100,7 @@ def test_flush_writes_dirty_diary(qapp, tmp_path):
     c.mark_dirty("diary")
     c.flush()
 
-    # Atomic DiaryStore.save() (TODO 8 I-1), not snapshot+write composition.
+    # Atomic DiaryStore.save() (audit 8 I-1), not snapshot+write composition.
     diary_store.save.assert_called_once_with()
 
 
@@ -193,7 +193,7 @@ def test_flush_keeps_flag_when_save_returns_false_then_clears_on_retry(qapp, tmp
 
 
 def test_flush_diary_concurrent_append_survives(qapp, tmp_path):
-    """Regression (TODO 8 I-1): an entry appended while the diary flush
+    """Regression (audit 8 I-1): an entry appended while the diary flush
     is between its snapshot and write must not be lost.
 
     Deterministic interleaving: the pre-fix flush called DiaryStore.read()

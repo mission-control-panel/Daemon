@@ -114,7 +114,7 @@ class OllamaWorker(QThread):
                 if not self._retried:
                     logger.info("run: retrying with simplified prompt")
                     self._retried = True
-                    # TODO 8: no-tools path leaves messages at len 1 —
+                    # audit 8: no-tools path leaves messages at len 1 —
                     # messages[1] raised IndexError and killed the retry.
                     retry_msg = {
                         "role": "user",

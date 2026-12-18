@@ -183,7 +183,7 @@ def test_validate_config_requires_runtime_llm_credential():
 
 
 def test_save_config_with_cleared_secret_deletes_credential(tmp_path, monkeypatch):
-    # TODO 26: clearing the API key in Settings stored nothing, and the
+    # audit 26: clearing the API key in Settings stored nothing, and the
     # old Credential Manager copy resurrected it on the next boot.
     import copy as _copy
     import src.config as cfgmod

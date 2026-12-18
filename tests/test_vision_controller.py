@@ -37,7 +37,7 @@ def test_capture_region_is_clamped_to_virtual_screen(monkeypatch):
 
 
 def test_click_coordinate_rejects_out_of_bounds_without_clicking():
-    # TODO 21: hallucinated coordinates must not silently clamp to a
+    # audit 21: hallucinated coordinates must not silently clamp to a
     # corner control and report success.
     positions = []
     clicks = []

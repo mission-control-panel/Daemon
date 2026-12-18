@@ -175,7 +175,7 @@ class DiaryStore(StorageBackend):
         # Atomic flush of the CURRENT in-memory diary (entries+synced) for
         # WriteCoalescer: migrate+prune+snapshot+save happen in a single
         # brain.lock acquisition, so an append landing mid-flush can never
-        # be overwritten by a stale snapshot-replace (TODO 8 I-1). Mirrors
+        # be overwritten by a stale snapshot-replace (audit 8 I-1). Mirrors
         # Memory.save()/History.save(), whose flush snapshots live state
         # under brain.lock. `synced` is preserved (the old read()+write()
         # round-trip set it back to the same value). Whole-list replace

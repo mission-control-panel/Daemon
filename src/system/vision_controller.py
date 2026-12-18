@@ -145,7 +145,7 @@ class VisionController:
         cx, cy = int(x), int(y)
         if not (bounds[0] <= cx < bounds[2] and bounds[1] <= cy < bounds[3]):
             # Never clamp a hallucinated coordinate onto a corner control
-            # and report success (TODO 21).
+            # and report success (audit 21).
             return {"success": False,
                     "error": f"coordinates ({cx}, {cy}) outside screen bounds {bounds}",
                     "x": cx, "y": cy}

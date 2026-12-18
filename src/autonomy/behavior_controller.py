@@ -244,7 +244,7 @@ class BehaviorController:
             self._consecutive_silent += 1
         # NOTE: the old _current_interval backoff was write-only (tick
         # thresholds come from ACTIVE_CHAT_INTERVAL_SEC / chattiness) and
-        # compounded unboundedly per silent output. Deleted (TODO 19).
+        # compounded unboundedly per silent output. Deleted (audit 19).
 
     # ── Public property access for PetWindow ─────────────────────────
 

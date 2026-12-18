@@ -6,7 +6,7 @@ pytestmark = pytest.mark.usefixtures("app")
 
 
 def test_apm_does_not_saturate_at_600(monkeypatch):
-    # TODO 28: deques held window*10 events (~600 at a 60s window), so
+    # audit 28: deques held window*10 events (~600 at a 60s window), so
     # counted APM capped at 600/min no matter how fast the user acts.
     from src.system.apm_worker import APMWorker
     from src.constants import APM_WINDOW_SECONDS

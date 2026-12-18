@@ -441,7 +441,7 @@ def test_seed_local_brain_never_evicts_at_cap(tmp_path):
 
 @pytest.mark.fast
 def test_ghost_summary_marks_diary_dirty_and_survives_flush(tmp_path):
-    """TODO 7: _on_summary_ready routed through _add_diary_entry, so the
+    """audit 7: _on_summary_ready routed through _add_diary_entry, so the
     ghost-summary entry is dirty-marked and the coalescer flush persists it."""
     from src.diary_store import DiaryStore
     from src.history import History
@@ -474,7 +474,7 @@ def test_ghost_summary_marks_diary_dirty_and_survives_flush(tmp_path):
 
 @pytest.mark.fast
 def test_finalize_quit_flushes_after_aborting_workers(safe_pet_window, monkeypatch):
-    """TODO 7: _finalize_quit aborts/joins workers FIRST, flushes LAST,
+    """audit 7: _finalize_quit aborts/joins workers FIRST, flushes LAST,
     so no worker can mutate state after the flush."""
     from PyQt6.QtWidgets import QApplication
 
@@ -561,7 +561,7 @@ def test_finalize_quit_quits_even_if_session_close_raises(safe_pet_window, monke
     assert order == ["app_quit"]
 
 
-# ── TODO 15: chat command parsing edges ───────────────────────────────────
+# ── audit 15: chat command parsing edges ───────────────────────────────────
 
 def _chat_window(safe_pet_window, tmp_path, seed):
     from src.memory import Memory

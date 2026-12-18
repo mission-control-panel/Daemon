@@ -49,7 +49,7 @@ class TestFeatureGates(unittest.TestCase):
         nav.assert_not_called()
 
     def test_lsp_tools_not_registered(self):
-        # TODO 17: LSP subsystem deleted (never wired in production).
+        # audit 17: LSP subsystem deleted (never wired in production).
         import asyncio
         from src.mcp_server import _create_fastmcp_app
         app = _create_fastmcp_app(unittest.mock.MagicMock())

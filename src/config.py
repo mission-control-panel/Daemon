@@ -754,7 +754,7 @@ def save_config(cfg: dict, path=None) -> None:
                         _store_credential(target, str(value))
                     elif not value and _credential_manager_value(target):
                         # Cleared in Settings: delete the stored copy too,
-                        # or it resurrects on the next boot (TODO 26).
+                        # or it resurrects on the next boot (audit 26).
                         _delete_credential(target)
             disk_cfg = _remove_file_secrets(snapshot)
             save_path.parent.mkdir(parents=True, exist_ok=True)

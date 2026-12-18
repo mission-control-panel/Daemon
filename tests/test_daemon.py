@@ -107,7 +107,7 @@ def test_probe_ollama_sets_available_false_on_non_ok_status(monkeypatch):
 
 
 def test_save_window_on_exit_saves_all_stores_and_never_raises():
-    """TODO 7: finally-path helper saves history/memory/diary even when
+    """audit 7: finally-path helper saves history/memory/diary even when
     one save (or the data-state log) raises — it must never mask the
     original app.exec() exception."""
     from unittest.mock import MagicMock
@@ -154,7 +154,7 @@ def test_save_window_on_exit_warns_when_save_returns_false(caplog):
 
 
 def test_emergency_flush_saves_diary():
-    """TODO 7: atexit/crash flush saves the diary unconditionally, not
+    """audit 7: atexit/crash flush saves the diary unconditionally, not
     only when the coalescer has it marked dirty."""
     from unittest.mock import MagicMock
 

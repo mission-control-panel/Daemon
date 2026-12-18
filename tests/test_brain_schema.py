@@ -188,7 +188,7 @@ class TestBrainSchemaEdgeCases:
 
 
 def test_brain_update_caps_sizes_and_rejects_bool_int():
-    # TODO 15: unbounded LLM strings/lists bloated the brain file;
+    # audit 15: unbounded LLM strings/lists bloated the brain file;
     # bool slipped through isinstance(int) checks.
     from src.brain_schema import apply_brain_update
 

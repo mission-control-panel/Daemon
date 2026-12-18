@@ -152,7 +152,7 @@ class TestSettingsDialog:
         assert calls == []
 
     def test_voice_combo_usable_before_sapi_load(self, app):
-        # TODO 26: SAPI voices load in background; combo must be usable
+        # audit 26: SAPI voices load in background; combo must be usable
         # (Edge voice present) immediately at construction.
         dialog = SettingsDialog()
         assert dialog._voice_combo.currentData() == "en-US-GuyNeural"

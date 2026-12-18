@@ -65,7 +65,7 @@ def generate_codebase_map(src_root: str, output_path: str, force: bool = False) 
     """Walk src directory, extract AST info, write compressed JSON map.
 
     Skips the walk when the output already exists and is at least as new
-    as every input .py file (mtime heuristic, TODO 17/R6); pass force=True
+    as every input .py file (mtime heuristic, audit 17/R6); pass force=True
     to always regenerate.
     """
     src_path = Path(src_root)

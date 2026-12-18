@@ -49,7 +49,7 @@ def test_rag_fast_path_uses_local_only_and_confidence_threshold():
 
 
 def test_name_question_prefers_user_over_pet():
-    # TODO 24: stripped aliases made pet_name/user_name collide on {name}.
+    # audit 24: stripped aliases made pet_name/user_name collide on {name}.
     path = InteractiveFastPath(Memory({"pet_name": "Kenny", "user_name": "Rohan"}))
     result = path.resolve("What is my name?")
     assert result is not None

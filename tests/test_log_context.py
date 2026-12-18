@@ -11,7 +11,7 @@ from src.log_context import (
 
 
 def test_redact_bare_token_and_authorization_token():
-    # TODO 18: ?token=… and Authorization: Token … passed through verbatim.
+    # audit 18: ?token=… and Authorization: Token … passed through verbatim.
     assert "abc123secret" not in redact_sensitive("https://x/?token=abc123secret")
     assert "abc123secret" not in redact_sensitive("Authorization: Token abc123secret")
     assert "abc123secret" not in redact_sensitive("Authorization: Bearer abc123secret")

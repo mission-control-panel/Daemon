@@ -1,4 +1,4 @@
-"""Tests for BrainStore atomic save (TODO 1)."""
+"""Tests for BrainStore atomic save (audit 1)."""
 import json
 import os
 import threading

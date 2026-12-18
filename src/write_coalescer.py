@@ -142,7 +142,7 @@ class WriteCoalescer:
             return None
         # DiaryStore.save() snapshots current entries+synced and saves in
         # one brain.lock acquisition; the old get_entries()->read()->write()
-        # composition let a concurrent append be overwritten (TODO 8 I-1).
+        # composition let a concurrent append be overwritten (audit 8 I-1).
         return self._diary_store.save()
 
     def start(self) -> None:

@@ -110,7 +110,7 @@ def test_cleanup_removes_old_logs(tmp_path):
 
 
 def test_cleanup_removes_old_rotated_backups(tmp_path):
-    # TODO 18: RotatingFileHandler backups (.log.1 ...) never matched the
+    # audit 18: RotatingFileHandler backups (.log.1 ...) never matched the
     # old endswith(".log") cleanup, so logs/ grew forever.
     from src.logging_setup import _cleanup_old_logs
     import time

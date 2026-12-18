@@ -5,7 +5,7 @@ import sys
 
 
 def test_value_pattern_id_is_10002():
-    """TODO 13: ValuePattern is 10002, not 10018 (LegacyIAccessible)."""
+    """audit 13: ValuePattern is 10002, not 10018 (LegacyIAccessible)."""
     from src.system.screen_reader import _walk_for_text
 
     seen = []
