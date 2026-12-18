@@ -156,7 +156,7 @@ class TestDispatchPreempt:
         pw._show_bubble.assert_called_with("hello there")
 
     def test_master_tick_swallows_behavior_errors(self, app):
-        # TODO 14: re-raising in the timer slot crash-looped every tick.
+        # audit 14: re-raising in the timer slot crash-looped every tick.
         pw = _make_dispatch_window(app)
         pw._behavior = MagicMock()
         pw._behavior.tick.side_effect = RuntimeError("boom")

@@ -1,4 +1,4 @@
-"""Shared LLM response parser (TODO 19): one implementation, two policies."""
+"""Shared LLM response parser (audit 19): one implementation, two policies."""
 import pytest
 
 from src.llm.response_parsing import parse_llm_response, pop_brain_update

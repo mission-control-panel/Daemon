@@ -67,7 +67,7 @@ def test_build_user_trigger_has_response_framing():
 
 
 def test_rebuilt_prompt_reflects_memory_change():
-    # TODO 10: prompt cache key excluded memory; nickname change was stale.
+    # audit 10: prompt cache key excluded memory; nickname change was stale.
     from src.llm.context_manager import ContextManager
 
     class _Mem:

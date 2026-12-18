@@ -228,7 +228,7 @@ class TestBehaviorControllerGuardLogic(unittest.TestCase):
 class TestBehaviorControllerEngagementTracking(unittest.TestCase):
     """Task 1: Engagement tracking backoff."""
 
-    # TODO 19: _current_interval backoff deleted (write-only; tick uses
+    # audit 19: _current_interval backoff deleted (write-only; tick uses
     # ACTIVE_CHAT_INTERVAL_SEC/chattiness). Counter tracking remains:
 
     def test_mixed_engaged_silence_tracking(self):

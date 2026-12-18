@@ -100,7 +100,7 @@ class TestTTSWorker:
             result = worker._apply_pitch_filter_wave(tmp)
             assert result is not None
             raw, play_rate, r_nch, r_sw = result
-            # TODO 23: playback rate must be the pitched rate, or the
+            # audit 23: playback rate must be the pitched rate, or the
             # "shift" is an identity no-op.
             assert play_rate == int(rate * worker._pitch)
             assert r_nch == nch
@@ -310,7 +310,7 @@ class TestTTSWorker:
         assert worker._loop.is_closed()
 
     def test_stop_does_not_close_loop_while_worker_running(self):
-        # TODO 23: closing a loop that run_until_complete is using raises.
+        # audit 23: closing a loop that run_until_complete is using raises.
         worker = TTSWorker()
         with patch.object(worker, "isRunning", return_value=True), \
              patch.object(worker, "wait", return_value=True):

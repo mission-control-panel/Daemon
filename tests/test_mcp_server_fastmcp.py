@@ -398,7 +398,7 @@ class TestBlackmailCapturePrune:
 
 
 class TestReadFileCacheStatKey:
-    """TODO 16: cache key must include resolved path + mtime_ns + size."""
+    """audit 16: cache key must include resolved path + mtime_ns + size."""
 
     def _setup(self, tmp_path, monkeypatch):
         import src.mcp_server as ms

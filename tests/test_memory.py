@@ -188,7 +188,7 @@ class TestMemoryEdgeCases:
         mem = Memory(path=str(tmp_path / "mem.json"))
         long_val = "x" * 10001
         mem.remember("long", long_val)
-        # TODO 15: stored values capped at 1500 chars.
+        # audit 15: stored values capped at 1500 chars.
         assert mem.recall("long") == long_val[:1500]
 
     def test_forget_marks_empty_state(self, tmp_path):

@@ -10,7 +10,7 @@ class TestOllamaManager:
         assert hasattr(mgr, "status_changed")
 
     def test_health_check_does_not_reset_retries_on_spawn(self):
-        # TODO 11: _start_health_check reset _retries=0 on every spawn,
+        # audit 11: _start_health_check reset _retries=0 on every spawn,
         # defeating the <3 cap in _retry_or_error -> infinite respawn loop.
         mgr = OllamaManager()
         mgr._retries = 2

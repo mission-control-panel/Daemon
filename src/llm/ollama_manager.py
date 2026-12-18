@@ -119,7 +119,7 @@ class OllamaManager(QObject):
         if self._ready:
             return
         self._ready = True
-        self._retries = 0  # TODO 11: only a proven-ready serve resets the cap
+        self._retries = 0  # audit 11: only a proven-ready serve resets the cap
         self.status_changed.emit("ready")
         self.ready.emit()
 
@@ -175,7 +175,7 @@ class OllamaManager(QObject):
         threading.Thread(target=_run, daemon=True).start()
 
     def _spawn_serve(self, ollama_path: str) -> None:
-        # TODO 11: stop a prior spawn's process/timer before replacing them,
+        # audit 11: stop a prior spawn's process/timer before replacing them,
         # else orphans accumulate and stale finished signals double-retry.
         if self._process and self._process.state() != QProcess.ProcessState.NotRunning:
             try:
@@ -197,7 +197,7 @@ class OllamaManager(QObject):
         self._start_health_check()
 
     def _start_health_check(self) -> None:
-        # TODO 11: never reset _retries here (defeated the <3 respawn cap);
+        # audit 11: never reset _retries here (defeated the <3 respawn cap);
         # stop any prior timer instead of leaking it.
         self._stop_health_timer()
         self._health_timer = QTimer(self)

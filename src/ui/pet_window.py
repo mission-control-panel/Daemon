@@ -2961,7 +2961,7 @@ class PetWindow(QWidget):
             self._behavior.on_output_displayed(engaged)
         else:
             # Fallback for partially-constructed windows (tests): counters
-            # only — the old _current_interval backoff was dead (TODO 19).
+            # only — the old _current_interval backoff was dead (audit 19).
             if engaged:
                 self._consecutive_engaged += 1
                 self._consecutive_silent = 0

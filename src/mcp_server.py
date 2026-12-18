@@ -228,7 +228,7 @@ def _resolve_bind() -> tuple[str, int]:
 
     Previously both bind sites hardcoded 127.0.0.1:4097 while the client
     and config honored mcp.host/mcp.port — changing the port in config
-    silently broke discovery (TODO 25).
+    silently broke discovery (audit 25).
     """
     from src.config import config_get
     host = str(config_get("mcp.host") or "127.0.0.1")

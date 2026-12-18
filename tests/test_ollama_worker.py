@@ -28,7 +28,7 @@ class TestOllamaWorker:
 
     @patch("src.llm.ollama_worker.requests.post")
     def test_retry_after_garbage_reply_sends_second_chat(self, mock_post):
-        # TODO 8: no-tools path leaves messages at len 1; retry wrote
+        # audit 8: no-tools path leaves messages at len 1; retry wrote
         # messages[1] -> IndexError, second chat never sent.
         def resp(content):
             r = MagicMock(status_code=200)

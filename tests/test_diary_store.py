@@ -201,7 +201,7 @@ def test_threaded_add_diary_entry_loses_nothing(tmp_path):
 
 
 def test_save_persists_current_entries_and_preserves_synced(tmp_path):
-    """DiaryStore.save() is the coalescer's atomic flush (TODO 8 I-1):
+    """DiaryStore.save() is the coalescer's atomic flush (audit 8 I-1):
     persist the current in-memory entries + synced in one locked save."""
     import hashlib
     from src.diary_store import DiaryStore

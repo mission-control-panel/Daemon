@@ -77,7 +77,7 @@ def test_refilling_flag_set_when_request_refill_fires():
 
 
 def test_add_items_preserves_context_hash_for_stale_expiry(qapp):
-    # TODO 22: add_items rebuilt dicts without context_hash, so the
+    # audit 22: add_items rebuilt dicts without context_hash, so the
     # stale-context expiry in draw_by_type never fired for refill items.
     from src.autonomy.response_pool import ThoughtPool
     pool = ThoughtPool(max_size=10, threshold=1, refill_count=5)

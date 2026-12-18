@@ -105,7 +105,7 @@ class TestPersistenceEdgeCases:
         assert result == {"mood": 0, "interactions": 0, "runtime_seconds": 0, "skill_greeted": False, "first_run_done": False, "screen_time": {}, "screen_time_date": ""}
 
     def test_bak_created_on_save(self, tmp_path):
-        # TODO 5: .bak is copied from the new main on EVERY save (was:
+        # audit 5: .bak is copied from the new main on EVERY save (was:
         # created only by moving the old main, so a first save left none).
         from src.persistence import save_state
         from pathlib import Path
@@ -116,7 +116,7 @@ class TestPersistenceEdgeCases:
         assert Path(path + ".bak").exists()
 
     def test_load_recovers_from_bak_when_main_missing_or_corrupt(self, tmp_path):
-        # TODO 5: crash-window recovery via .bak fallback.
+        # audit 5: crash-window recovery via .bak fallback.
         from src.persistence import save_state, load_state
         import os
         path = str(tmp_path / "state.json")

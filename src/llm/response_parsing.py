@@ -1,4 +1,4 @@
-"""Shared LLM response parsing for both provider workers (TODO 19).
+"""Shared LLM response parsing for both provider workers (audit 19).
 
 One implementation of the recovery strategies both workers used to carry
 as near-copies. Policy knobs:

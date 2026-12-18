@@ -52,7 +52,7 @@ def test_behavior_tick_receives_delta():
 
 
 def test_exception_in_behavior_is_swallowed():
-    # TODO 14: re-raising crash-looped the QTimer every tick; the tick
+    # audit 14: re-raising crash-looped the QTimer every tick; the tick
     # must log and return so the next tick can succeed.
     pw = _make_pw()
     pw._behavior.tick.side_effect = ValueError("boom")
