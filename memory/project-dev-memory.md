@@ -5,7 +5,8 @@
 - CI trap hit + fixed on the branch: first revision of the live-handshake tests imported `httpx` — not in `requirements.txt` (project dep is `requests`) → CI collection error `ModuleNotFoundError: No module named 'httpx'`, whole suite aborted. Rewrote on `requests`; skipif guard still auto-skips 7 tests when no server on 4097. Lesson: live-endpoint tests must import only deps that are in `requirements.txt`.
 - Verification: branch full suite **1213 passed, 9 skipped, 40.00s** (< 50s gate; 9 = 7 live-handshake + 2 pre-existing). CI green on head `45df3f3` (full suite 1m19s wall, gitleaks + policy validator pass). Local wall times 52–57s while the live daemon was running on the machine — quiet-env runs are ~40–45s.
 - Git hygiene: local master had 3 unpushed commits with one malformed commit message; reparented onto `task-77-followups`, amended the bad message, reset local master to origin, PR flow, squash-merge, branch deleted (local + remote).
-- NOT RUN: live GUI feel (boredom power_up frequency), packaged build/smoke.
+- **DONE (this session): packaged build + smoke test** — `build.ps1` exit 0, `scripts/smoke_packed.ps1` PASS (exe booted, /health OK); full suite **1213 passed, 9 skipped, 42.79s** (< 50s gate); `graphify update .` (no topology changes); `generate_agent_docs --check` OK.
+- NOT RUN: live GUI feel (boredom power_up frequency).
 
 ## 2026-12-16 — power_up aura alpha floor + parked minors closed; MCP live handshake tests added
 - `src/ui/pet_renderer.py`: gold power_up aura alpha now `int(140 * (sin(p*pi) + 0.05))` — alpha no longer drops to 0 at p=0/p=1 (alpha=7 at extremes). Squashed to master as `3814520` (branch `task-76-alpha-floor` deleted).
