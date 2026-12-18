@@ -33,6 +33,7 @@ class OllamaManager(QObject):
         self._process: QProcess | None = None
         self._owns_process = False
         self._health_timer: QTimer | None = None
+        self._retry_timer: QTimer | None = None
         self._retries = 0
         self._warming = False
         self._ready = False
@@ -56,6 +57,7 @@ class OllamaManager(QObject):
     def stop(self) -> None:
         self._stopping = True
         self._stop_health_timer()
+        self._stop_retry_timer()
         self._unload_model()
         if (self._owns_process and self._process
                 and self._process.state() != QProcess.ProcessState.NotRunning):
@@ -207,6 +209,11 @@ class OllamaManager(QObject):
             self._health_timer.stop()
             self._health_timer = None
 
+    def _stop_retry_timer(self) -> None:
+        if self._retry_timer:
+            self._retry_timer.stop()
+            self._retry_timer = None
+
     def _check_health(self) -> None:
         if self._is_ollama_running():
             self._stop_health_timer()
@@ -231,7 +238,20 @@ class OllamaManager(QObject):
     def _retry_or_error(self) -> None:
         if self._retries < 3:
             self._retries += 1
-            QTimer.singleShot(5000, self.start)
+            # Cancellable instance timer: stop() can cancel a pending respawn,
+            # unlike a static QTimer.singleShot which would revive the serve
+            # after teardown (orphaned subprocess).
+            self._stop_retry_timer()
+            self._retry_timer = QTimer(self)
+            self._retry_timer.setSingleShot(True)
+            self._retry_timer.timeout.connect(self._respawn)
+            self._retry_timer.start(5000)
         else:
             self.error_occurred.emit("ollama_crashed")
             self.status_changed.emit("error")
+
+    def _respawn(self) -> None:
+        self._retry_timer = None
+        if self._stopping or self._ready:
+            return
+        self.start()

@@ -81,3 +81,43 @@ class TestOllamaManager:
         mgr.error_occurred.connect(errors.append)
         mgr._warm_model()
         assert errors == ["ollama_oom"]
+
+    def test_retry_or_error_schedules_cancellable_respawn(self, qapp):
+        # A pending respawn must live on a cancellable instance timer, not a
+        # static QTimer.singleShot that stop() cannot reach.
+        mgr = OllamaManager()
+        mgr._retries = 1
+        mgr._retry_or_error()
+        assert mgr._retries == 2
+        assert mgr._retry_timer is not None
+
+    def test_stop_cancels_pending_respawn(self, qapp):
+        # Regression: crash -> scheduled respawn -> teardown used to let the
+        # static singleShot fire start() after stop(), orphaning a serve.
+        mgr = OllamaManager()
+        mgr._retries = 1
+        mgr._retry_or_error()
+        assert mgr._retry_timer is not None
+        mgr.stop()
+        assert mgr._retry_timer is None
+        assert mgr._process is None
+
+    def test_stop_blocks_scheduled_respawn(self, qapp):
+        # Even if a stray timer were to fire after stop(), the _stopping flag
+        # must keep start() from reviving a serve.
+        mgr = OllamaManager()
+        mgr._retries = 1
+        mgr._retry_or_error()
+        mgr.stop()
+        with patch.object(mgr, "start", wraps=mgr.start) as spy:
+            mgr._respawn()
+            spy.assert_not_called()
+
+    def test_respawn_starts_when_healthy(self, qapp):
+        mgr = OllamaManager()
+        mgr._retries = 1
+        mgr._retry_or_error()
+        with patch.object(mgr, "start") as mock_start:
+            mgr._respawn()
+            mock_start.assert_called_once()
+            assert mgr._retry_timer is None
