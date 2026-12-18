@@ -1,5 +1,10 @@
 # Daemon — Project Dev Memory
 
+## 2026-12-18 — ollama respawn-timer leak fixed (branch `task-79-ollama-retry-leak`, commit `912afeb`)
+- `src/llm/ollama_manager.py`: `_retry_or_error` scheduled respawns via static `QTimer.singleShot(5000, self.start)` — `stop()` could not cancel it, so crash→scheduled-respawn→teardown revived an orphaned `ollama serve` (violated the "no leaked subprocess" architecture guarantee; the open TODO-11 gap). Now a cancellable instance timer `self._retry_timer` + `_respawn()` guarded by `_stopping`/`_ready`; `stop()` cancels it via `_stop_retry_timer()`.
+- `tests/test_ollama_manager.py` +4 tests (cancellable timer exists, stop cancels, `_stopping` blocks stray fire, healthy respawn calls start).
+- Verification: full suite **1217 passed, 9 skipped, 40.43s** (< 50s gate).
+
 ## 2026-12-17 — #76 merged: aura alpha floor + debounce guard + live MCP handshake tests (squash `7b8498d`)
 - Merged `task-77-followups` as PR #76 → master `7b8498d`. Contents: power_up gold aura alpha floor (`int(140 * (sin(p*pi)+0.05))`, alpha=7 at p=0/1 extremes), `_typing_buffer` None guard in `_on_typing_debounce` (fixed repeated AttributeError crash-dump spam), dead `single_fire_decay_ms` removal from `src/animator.py`, `tests/test_pet_renderer.py` +220 lines, new `tests/test_mcp_live_handshake.py` (7 live tests, skipif on /health when server down), `docs/generated/agent-tables.md` regenerated.
 - CI trap hit + fixed on the branch: first revision of the live-handshake tests imported `httpx` — not in `requirements.txt` (project dep is `requests`) → CI collection error `ModuleNotFoundError: No module named 'httpx'`, whole suite aborted. Rewrote on `requests`; skipif guard still auto-skips 7 tests when no server on 4097. Lesson: live-endpoint tests must import only deps that are in `requirements.txt`.
