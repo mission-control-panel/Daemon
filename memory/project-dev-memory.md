@@ -1,3 +1,19 @@
+
+## 2026-12-18 — #79 stale TODO-N citations + TypingBuffer debounce test flake
+
+- Merged squash `0cb8087` (#79) on master. Two logical units, 40 files, +61/-54.
+- Unit 1: rewrote 47 stale `TODO N` markers (items 1-28 of the 2026-12-11 audit,
+  shipped via #51/#54) to `audit N` across src/, scripts/, tests/ — past-tense
+  citations of already-applied fixes, now honestly labelled. Zero behavior change.
+- Unit 2: fixed a real flake in tests/test_typing_buffer.py — `_flush_events()`
+  pumped `processEvents()` in a wall-clock loop, which does not reliably wake
+  due Qt timers (delivered via a running QEventLoop); the 50ms debounce timer
+  intermittently never fired, so "emitted exactly 1" asserts flaked ~1 in 4 runs.
+  Replaced with a bounded nested QEventLoop (QTimer stopper, 100ms). 10/10 green.
+- Evidence: `py -m pytest tests/ -q` 1217 passed / 9 skipped / 40.15s (< 50s cap).
+  CI: Full suite pass 1m40s, Gitleaks pass, Policy validator pass.
+- NOT RUN: live GUI feel (comment/test-harness-only change).
+
 # Daemon — Project Dev Memory
 
 ## 2026-12-18 — ollama respawn-timer leak fixed (branch `task-79-ollama-retry-leak`, commit `912afeb`)
