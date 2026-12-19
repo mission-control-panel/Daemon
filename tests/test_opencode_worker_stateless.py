@@ -26,7 +26,7 @@ def test_worker_creates_and_deletes_session():
     with patch.object(OpencodeWorker, "_create_session", fake_create), \
          patch.object(OpencodeWorker, "_delete_session", fake_delete), \
          patch.object(OpencodeWorker, "_post_message", fake_post):
-        worker = OpencodeWorker(prompt="test", is_autonomous=False)
+        worker = OpencodeWorker(prompt="test", is_autonomous=False, streaming=False)
         worker.run()
 
     assert created == ["sess_abc"]
@@ -51,7 +51,7 @@ def test_session_deleted_on_parse_error():
     with patch.object(OpencodeWorker, "_create_session", fake_create), \
          patch.object(OpencodeWorker, "_delete_session", fake_delete), \
          patch.object(OpencodeWorker, "_post_message", fake_post):
-        worker = OpencodeWorker(prompt="test", is_autonomous=False)
+        worker = OpencodeWorker(prompt="test", is_autonomous=False, streaming=False)
         worker.run()
 
     assert "sess_err" in deleted
