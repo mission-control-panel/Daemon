@@ -6,6 +6,14 @@ from unittest.mock import patch, MagicMock
 from src.llm.ollama_worker import OllamaWorker
 
 class TestOllamaWorker:
+    @pytest.fixture(autouse=True)
+    def _offline_mcp(self, monkeypatch):
+        # Hermetic: _ensure_tools() must never dial the live MCP port 4097.
+        # Force the offline fallback schema (build_client -> no live schema).
+        client = MagicMock()
+        client.get_tool_schema.return_value = None
+        monkeypatch.setattr("src.llm.mcp_client.build_client", lambda: client)
+
     @patch("src.llm.ollama_worker.requests.post")
     def test_response_ready_emitted_on_success(self, mock_post):
         mock_resp = MagicMock()

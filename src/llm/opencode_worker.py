@@ -93,6 +93,8 @@ class OpencodeWorker(QThread):
             self._timing.correlation_id if self._timing else ""
         )
         self._streaming_enabled = kwargs.pop("streaming", True)
+        # Injectable poll spacing (default 0.5s); tests set 0.0 to skip sleeps.
+        self._poll_interval = kwargs.pop("_poll_interval", 0.5)
         self._stream_thread: threading.Thread | None = None
         self._stream_response = None
         self._stream_stop = threading.Event()
@@ -312,7 +314,8 @@ class OpencodeWorker(QThread):
             if complete and not text:
                 finished_empty = True
                 break
-            time.sleep(0.5)
+            if self._poll_interval:
+                time.sleep(self._poll_interval)
         if finished_empty:
             logger.debug("post_prompt turn finished with no assistant text (tool-only/empty reply)")
             return ""

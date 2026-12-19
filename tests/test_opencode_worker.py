@@ -173,7 +173,9 @@ def test_run_creates_and_deletes_session(qapp):
          patch("src.llm.opencode_worker.requests.get", _v2_fake_get(reply)), \
          patch("src.llm.opencode_worker.requests.delete", fake_delete):
         items = []
-        worker = OpencodeWorker(prompt="test")
+        # streaming=False: the default spawns a real SSE thread (live HTTP to
+        # the opencode server), which a pure-mock test must not do.
+        worker = OpencodeWorker(prompt="test", streaming=False, _poll_interval=0.0)
         worker.response_ready.connect(items.append)
         worker.run()
 
@@ -197,7 +199,7 @@ def test_session_deleted_on_parse_error(qapp):
     with patch("src.llm.opencode_worker.requests.post", _v2_fake_post(reply, "sess_err")), \
          patch("src.llm.opencode_worker.requests.get", _v2_fake_get(reply)), \
          patch("src.llm.opencode_worker.requests.delete", fake_delete):
-        worker = OpencodeWorker(prompt="test")
+        worker = OpencodeWorker(prompt="test", streaming=False, _poll_interval=0.0)
         worker.run()
     assert len(deleted_sessions) > 0
     assert any("sess_err" in u for u in deleted_sessions)
@@ -213,7 +215,7 @@ def test_abort_prevents_run(qapp):
         call_log.append(url)
         return _mock_response(200, {"id": "sess"})
 
-    worker = OpencodeWorker(prompt="test")
+    worker = OpencodeWorker(prompt="test", streaming=False)
     worker.abort()
     with patch("src.llm.opencode_worker.requests.post", fake_post):
         worker.run()
@@ -235,7 +237,7 @@ def test_brain_update_extracted_when_present(qapp):
          patch("src.llm.opencode_worker.requests.delete"):
         brain_updates = []
         response_items = []
-        worker = OpencodeWorker(prompt="test")
+        worker = OpencodeWorker(prompt="test", streaming=False, _poll_interval=0.0)
         worker.brain_update_ready.connect(brain_updates.append)
         worker.response_ready.connect(response_items.append)
         worker.run()
@@ -258,7 +260,7 @@ def test_brain_update_extracts_only_first_item(qapp):
          patch("src.llm.opencode_worker.requests.delete"):
         brain_updates = []
         response_items = []
-        worker = OpencodeWorker(prompt="test")
+        worker = OpencodeWorker(prompt="test", streaming=False, _poll_interval=0.0)
         worker.brain_update_ready.connect(brain_updates.append)
         worker.response_ready.connect(response_items.append)
         worker.run()
@@ -279,7 +281,7 @@ def test_brain_update_not_emitted_when_not_present(qapp):
          patch("src.llm.opencode_worker.requests.get", _v2_fake_get(payload)), \
          patch("src.llm.opencode_worker.requests.delete"):
         brain_updates = []
-        worker = OpencodeWorker(prompt="test")
+        worker = OpencodeWorker(prompt="test", streaming=False, _poll_interval=0.0)
         worker.brain_update_ready.connect(brain_updates.append)
         worker.run()
     assert len(brain_updates) == 0

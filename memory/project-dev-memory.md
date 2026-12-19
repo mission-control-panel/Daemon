@@ -1,4 +1,27 @@
 
+## 2026-12-19 — #81 trim slow tests: suite hermetic + <50s gate (branch `task-81-trim-slow-tests`)
+
+- Root cause of >50s gate: five load-sensitive spots. pytest-timeout watchdog
+  costs ~14s of fixed overhead — kept by design; trimmed test internals instead.
+- `tests/test_ollama_worker.py`: autouse `_offline_mcp` fixture stubs
+  `mcp_client.build_client` so `_ensure_tools()` never dials live port 4097
+  (~2.2s connection-refused each). File: 17 tests ~3s → 1.28s.
+- `tests/test_opencode_worker_stateless.py`: two `worker.run()` tests got
+  `streaming=False` (default True spawns a real SSE thread, ~4s).
+- `src/llm/opencode_worker.py`: new injectable `_poll_interval` kwarg
+  (default 0.5s, production unchanged); tests pass `0.0` to skip the
+  poll-loop `time.sleep`. `tests/test_opencode_worker.py`: 33 tests 6.5s → 1.41s.
+- `tests/test_typing_buffer.py`: `_flush_events` now signal-aware — pumps a
+  bounded QEventLoop until `buf.text_updated` has fired `expected` times
+  (2s deadline stopper). Old fixed 100ms window lost to load-delayed 50ms
+  debounce timer under full-suite load → the recurring flake. Call sites
+  updated to `_flush_events(qapp, buf, 1)`.
+- Full suite with default pytest.ini (watchdog active): **1217 passed,
+  9 skipped, 32.45s** — under the 50s pre-commit gate, hermetic whether or
+  not the daemon/opencode/MCP are running.
+- NOT RUN: live GUI feel check (boredom power_up frequency) — needs a human
+  watching; remains an open ledger item.
+
 ## 2026-12-18 — #79 stale TODO-N citations + TypingBuffer debounce test flake
 
 - Merged squash `0cb8087` (#79) on master. Two logical units, 40 files, +61/-54.
