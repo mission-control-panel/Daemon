@@ -138,7 +138,7 @@ def test_mcp_screen_context_bypasses_delta_hash():
     clear_uia_cache()
     clear_screen_cache()
     thread = SimpleNamespace(
-        _config={"allow_window_management": True}, _features={}
+        _config={"allow_elevated": True}, _features={}
     )
     with patch("src.system.screen_reader.get_cached_uia", return_value="hello screen"):
         with patch("src.system.screen_reader.get_browser_url_via_uia", return_value=""):

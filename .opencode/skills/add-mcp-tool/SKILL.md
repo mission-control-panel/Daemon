@@ -83,18 +83,19 @@ Do NOT use for: changing FSM states or emotions (those are internal — see
 
 ## Consent Tiers (Settings → Boundaries)
 
-- **Tier 1 (Low, default True):** `allow_intrusive_animations`
-- **Tier 2 (Medium, default False):** `allow_audio_disruptions`,
-  `allow_browser_redirection`
-- **Tier 3 (High, default False):** `allow_clipboard_hijacking`,
-  `allow_mouse_interference`, `allow_window_management`,
-  `allow_keyboard_injection`
-
-**Always-allowed read tools (no consent key, never in `CONSENT_TOOL_MAP`):**
-`list_directory`, `read_file`, `search_codebase`, `get_memory`, `get_diary`.
+- **Safe (no consent key):** no entry in `CONSENT_TOOL_MAP` — the tool runs
+  without a consent prompt. Read-only, no side effects.
+- **Tier 2 / Elevated (`allow_elevated`, default False):** audio adjustments,
+  mouse movement/scroll/drag, browser navigation, file writes, UI/window
+  interactions, pet animations, system toasts, log-level changes.
+- **Tier 3 / Dangerous (`allow_dangerous`, default False):** clipboard access,
+  screen capture, keyboard injection, memory/diary reads, file reads outside the
+  sandbox, process termination, window management, power actions, registry
+  writes, `key_combo`, `delete_file`.
 
 Pick the tier that matches the risk of your tool. High-risk actions must
-default to `false`.
+default to `false`. See `CONSENT_TOOL_MAP` in `src/mcp_server.py` for the
+canonical tool→tier mapping.
 
 ## Common Pitfalls
 

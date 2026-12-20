@@ -61,31 +61,20 @@ class TestSettingsDialog:
     def test_get_values_includes_consent_keys(self, app):
         dialog = SettingsDialog()
         values = dialog.get_values()
-        assert values["allow_intrusive_animations"] is True
-        assert values["allow_audio_disruptions"] is False
-        assert values["allow_browser_redirection"] is False
-        assert values["allow_clipboard_hijacking"] is False
-        assert values["allow_mouse_interference"] is False
-        assert values["allow_window_management"] is False
-        assert values["allow_keyboard_injection"] is False
-        assert values["allow_log_level_change"] is False
+        assert "allow_elevated" in values
+        assert "allow_dangerous" in values
+        assert values["allow_elevated"] is False
+        assert values["allow_dangerous"] is False
 
     def test_consent_toggle_changes_get_values(self, app):
         dialog = SettingsDialog()
-        dialog._cb_intrusive_animations.setChecked(False)
-        dialog._cb_audio_disruptions.setChecked(True)
-        dialog._cb_browser_redirection.setChecked(True)
-        dialog._cb_window_management.setChecked(True)
-        dialog._cb_log_level_change.setChecked(True)
+        dialog._cb_allow_elevated.setChecked(True)
+        dialog._cb_allow_dangerous.setChecked(True)
         values = dialog.get_values()
-        assert values["allow_intrusive_animations"] is False
-        assert values["allow_audio_disruptions"] is True
-        assert values["allow_browser_redirection"] is True
-        assert values["allow_window_management"] is True
-        assert values["allow_log_level_change"] is True
-        assert values["allow_clipboard_hijacking"] is False
-        assert values["allow_mouse_interference"] is False
-        assert values["allow_keyboard_injection"] is False
+        assert values["allow_elevated"] is True
+        assert values["allow_dangerous"] is True
+        
+
 
     def test_feature_toggles_default_enabled_and_persist_values(self, app):
         dialog = SettingsDialog()
@@ -133,7 +122,7 @@ class TestSettingsDialog:
                        dialog._rate_slider, dialog._volume_slider, dialog._chattiness_slider):
             assert slider.toolTip()
             assert any(l.buddy() is slider for l in dialog.findChildren(QLabel))
-        assert dialog._cb_keyboard_injection.toolTip()
+
 
     def test_accent_color_constant_applied(self, app):
         from PyQt6.QtWidgets import QLabel

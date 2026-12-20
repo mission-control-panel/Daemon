@@ -276,6 +276,19 @@ class BehaviorController:
     def last_context_snapshot(self) -> tuple | None:
         return self._last_context_snapshot
 
+    def _is_provider_healthy(self) -> bool:
+        """Check if the LLM provider is healthy (quota not exhausted)."""
+        try:
+            from src.observability import _metrics
+            if _metrics and _metrics.provider_health:
+                # Check if any provider is healthy (value == 1)
+                # For simplicity, check the opencode provider specifically
+                provider_value = _metrics.provider_health.labels(provider="opencode")._value.get()
+                return provider_value == 1
+        except Exception:
+            pass
+        return True  # Default to healthy if we can't check
+
     # ── Main Tick ────────────────────────────────────────────────────
 
     def tick(self, master_dt: float) -> None:
@@ -384,6 +397,13 @@ class BehaviorController:
                 self._trigger_chat(current_window)
                 return
 
+            # Context change check: reset backoff on activity, persist on idle
+            if not self._is_context_stable(current_window):
+                self._last_context_snapshot = self._get_context_signature(current_window)
+                typing = self._typing_buffer.get_context() if self._typing_buffer else ""
+                if self._current_apm > 0 or typing:
+                    self._idle_backoff_seconds = self._base_boredom_interval
+
             # P3: Joke (APM < 20) — only if no active backoff
             if self._joke_timer_sec >= joke_threshold and self._current_apm < 20:
                 elapsed_since_boredom = time.time() - self._last_boredom_fsm_time
@@ -399,20 +419,14 @@ class BehaviorController:
                     if time_since_last_boredom < 30:  # 30 second cooldown between boredom triggers
                         return
 
-                # 1. Update stability and base timer first
-                if not self._is_context_stable(current_window):
-                    self._idle_backoff_seconds = self._base_boredom_interval
-                    self._last_context_snapshot = self._get_context_signature(current_window)
-                    self._last_boredom_fsm_time = time.time()
-
-                # 2. Check if it's time to fire
+                # Check if it's time to fire
                 elapsed = time.time() - self._last_boredom_fsm_time
                 if elapsed >= self._idle_backoff_seconds:
                     self._trigger_boredom_fsm(current_window)
                     self._last_boredom_fsm_time = time.time()
                     self._last_boredom_trigger_time = current_time
 
-                    # 3. ONLY increase backoff AFTER we've fired
+                    # ONLY increase backoff AFTER we've fired
                     if self._idle_backoff_seconds == 0:
                         self._idle_backoff_seconds = self._base_boredom_interval
                     else:
@@ -550,6 +564,10 @@ class BehaviorController:
         set_correlation_id()
         if not self._should_fire_autonomous("boredom"):
             return
+        # Check provider health before dispatching — if unhealthy, use local fallback
+        if not self._is_provider_healthy():
+            logger.debug("Provider unhealthy, using local fallback for boredom")
+            return
 
         self._last_autonomous_fire_time = time.monotonic()
         draw_type = "code_assist" if self._in_ide_mode else "idle_thought"
@@ -564,8 +582,9 @@ class BehaviorController:
             draw_type=draw_type, ide_mode=self._in_ide_mode, ide_name=ide_name
         )
         try:
-            from src.observability import record_autonomous_trigger
+            from src.observability import record_autonomous_trigger, record_boredom_fire
             record_autonomous_trigger("boredom", True)
+            record_boredom_fire()
         except Exception:
             pass
 

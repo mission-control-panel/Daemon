@@ -250,11 +250,6 @@ class PetWindow(QWidget):
         self._typing_buffer = TypingBuffer(foreground_hwnd_provider=get_foreground_hwnd)
         self._typing_buffer.start()
 
-        self._lsp_debounce_timer = QTimer(self)
-        self._lsp_debounce_timer.setSingleShot(True)
-        self._lsp_debounce_timer.setInterval(5000)
-        self._lsp_debounce_timer.timeout.connect(self._on_lsp_timeout)
-
         self._event_worker = None
         if self._llm_provider == "opencode":
             self._start_event_worker()
@@ -397,13 +392,10 @@ class PetWindow(QWidget):
         self._bubble_rect = QRect()
         self._opencode_worker: OpencodeWorker | None = None
         self._llm_orchestrator = LLMOrchestrator(self._make_worker_for_request)
-        self._boredom_timer_ms: int = BOREDOM_TIMEOUT_SEC * 1000
+
         self._autonomous_query_pending: bool = False
-        self._boredom_retry_count: int = 0
         self._ide_mode: bool = False
-        self._boredom_retry_timer: QTimer | None = None
-        self._boredom_retry_max: int = 3
-        self._boredom_retry_delay: int = 2000  # 2 seconds
+        
         self._animation_override_active: bool = False
         self._session_active: bool = False
         self._opencode_session_id: str | None = None
@@ -640,13 +632,7 @@ class PetWindow(QWidget):
         except Exception:
             pass
         if apm > 0:
-            self._boredom_timer_ms = BOREDOM_TIMEOUT_SEC * 1000
             self._behavior.on_activity_detected()
-            # Cancel any pending boredom retry — activity detected
-            self._boredom_retry_count = 0
-            if self._boredom_retry_timer is not None:
-                self._boredom_retry_timer.stop()
-                self._boredom_retry_timer = None
 
         # APM Hysteresis - prevent overreactions to normal variations
         current_time = time.time()
@@ -1265,19 +1251,6 @@ class PetWindow(QWidget):
         except Exception as e:
             logger.warning("Failed to persist LLM session on shutdown: %s", e)
 
-    def _on_lsp_error_detected(self, payload: dict):
-        if not self._lsp_debounce_timer.isActive():
-            self._lsp_debounce_timer.start()
-
-    def _on_lsp_error_cleared(self):
-        self._lsp_debounce_timer.stop()
-
-    def _on_lsp_timeout(self):
-        # Bypass boredom timer
-        self._idle_seconds = 600  # Force idle condition
-        self._action_layer.trigger("shake")
-        # Wait for the master tick to pick it up or push direct dispatch here
-
     def _on_command_completed(self, cmd: str, exit_code: int):
         from src.pet_fsm import PetState
         if exit_code == 0:
@@ -1360,8 +1333,6 @@ class PetWindow(QWidget):
             pass  # previous C++ object deleted; recreate below
         server_url = self._config.get("llm", {}).get("server_url") or DEFAULT_SERVER_URL
         self._event_worker = EventStreamWorker(server_url=server_url.rstrip("/"))
-        self._event_worker.lsp_error_detected.connect(self._on_lsp_error_detected)
-        self._event_worker.lsp_error_cleared.connect(self._on_lsp_error_cleared)
         self._event_worker.command_completed.connect(self._on_command_completed)
         self._event_worker.file_edited.connect(self._on_file_edited)
         self._event_worker.start()
@@ -1485,14 +1456,8 @@ class PetWindow(QWidget):
         self._saved_chattiness = self._chattiness
         self._saved_consent = {
             k: self._config.get("consent", {}).get(k, v) for k, v in {
-                "allow_intrusive_animations": True,
-                "allow_audio_disruptions": False,
-                "allow_browser_redirection": False,
-                "allow_clipboard_hijacking": False,
-                "allow_mouse_interference": False,
-                "allow_window_management": False,
-                "allow_keyboard_injection": False,
-                "allow_log_level_change": False,
+                "allow_elevated": False,
+                "allow_dangerous": False,
             }.items()
         }
         self._saved_features = {
@@ -1664,9 +1629,8 @@ class PetWindow(QWidget):
             if not self._autonomous_query_pending:
                 # Don't decrement boredom timer during active thinking states
                 if self._fsm.current_state not in (PetState.THINKING, PetState.AUTONOMOUS_THINKING):
-                    self._boredom_timer_ms -= FSM_TICK_MS
-                    if self._boredom_timer_ms <= 0:
-                        self._trigger_boredom_query()
+                    # Boredom timer handled by BehaviorController - removed from PetWindow
+                    pass
 
             # Perched Check
             is_perched = False
@@ -1726,7 +1690,6 @@ class PetWindow(QWidget):
                 # Handle SLEEP state entry
                 if new_state == PetState.SLEEP and old_state != PetState.SLEEP:
                     self._clear_bubble_queue()
-                    self._boredom_timer_ms = BOREDOM_TIMEOUT_SEC * 1000
                     self._action_layer.clear()
                     self._events.publish(Event(
                         type=EventType.PET_SLEEP_STARTED,
@@ -1766,7 +1729,6 @@ class PetWindow(QWidget):
                     self._idle_backoff_seconds = 0.0
                     self._last_context_snapshot = None
                     self._last_boredom_fsm_time = time.time()
-                    self._boredom_timer_ms = BOREDOM_TIMEOUT_SEC * 1000
 
             self._action_layer.tick(FSM_TICK_MS)
             self._apply_action_positions()
@@ -2006,7 +1968,6 @@ class PetWindow(QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         self._idle_seconds = 0.0
-        self._boredom_timer_ms = BOREDOM_TIMEOUT_SEC * 1000
         self._idle_backoff_seconds = 0.0
         self._last_context_snapshot = None
         if self._fsm.current_state == PetState.DRAGGED:
@@ -2911,51 +2872,6 @@ class PetWindow(QWidget):
         {"dialogue": "You know mortality rates are 100%, right? Just saying. I'll be here when you're gone too.", "action": "look_away", "target_x": 0},
     ]
 
-    def _trigger_boredom_query(self) -> None:
-        self._boredom_timer_ms = BOREDOM_TIMEOUT_SEC * 1000
-        logger.info("Boredom query triggered.")
-        if self._autonomous_query_pending:
-            logger.debug("[boredom] Skipping: autonomous query pending")
-            self._schedule_boredom_retry()
-            return
-        if self._fsm.current_state in (
-            PetState.THINKING, PetState.DRAGGED, PetState.FALLING,
-            PetState.SLEEP,
-        ):
-            logger.debug("[boredom] Skipping: FSM state=%s", self._fsm.current_state.name)
-            self._schedule_boredom_retry()
-            return
-            
-        current_hash = normalize_window_title(get_active_window_title())
-        items = self._response_manager.draw("idle_thought", current_context_hash=current_hash)
-        if not items:
-            items = self._response_manager.draw("observation", current_context_hash=current_hash)
-        if items:
-            item = items[0]
-        else:
-            item = random.choice(self._BOREDOM_FALLBACK_JOKES)
-        self._dispatch_structured(item)
-        self._on_output_displayed(engaged=False)
-        self._boredom_retry_count = 0
-
-    def _schedule_boredom_retry(self) -> None:
-        if self._boredom_retry_count >= self._boredom_retry_max:
-            logger.debug("[boredom] Max retries (%d) reached, giving up", self._boredom_retry_max)
-            return
-        
-        if self._boredom_retry_timer is not None:
-            self._boredom_retry_timer.stop()
-            self._boredom_retry_timer = None
-        
-        self._boredom_retry_count += 1
-        logger.debug("[boredom] Scheduling retry %d/%d in %dms", 
-                    self._boredom_retry_count, self._boredom_retry_max, self._boredom_retry_delay)
-        self._boredom_retry_timer = QTimer(self)
-        self._boredom_retry_timer.setSingleShot(True)
-        self._boredom_retry_timer.setInterval(self._boredom_retry_delay)
-        self._boredom_retry_timer.timeout.connect(self._trigger_boredom_query)
-
-
     def _on_output_displayed(self, engaged: bool) -> None:
         if self._behavior:
             self._behavior.on_output_displayed(engaged)
@@ -3174,7 +3090,6 @@ class PetWindow(QWidget):
                          self._response_manager.remaining())
             from PyQt6.QtCore import QTimer
             QTimer.singleShot(500, self._on_refill_needed)
-        self._boredom_timer_ms = AUTONOMOUS_QUERY_INTERVAL_SEC * 1000
         self._fire_deferred_trigger()
 
     def _on_partial_response(self, text_chunk: str) -> None:

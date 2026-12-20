@@ -61,7 +61,7 @@ class TestFeatureGates(unittest.TestCase):
 class TestDiaryLimit(unittest.TestCase):
     def _srv(self):
         srv = unittest.mock.MagicMock()
-        srv._config = {"allow_memory_read": True}
+        srv._config = {"allow_dangerous": True}
         srv._features = {}
         entries = [{"timestamp": str(i), "content": f"entry-{i}"} for i in range(10)]
         srv._diary_store.get_entries.return_value = entries

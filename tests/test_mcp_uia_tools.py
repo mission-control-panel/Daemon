@@ -35,7 +35,7 @@ def test_uia_tree_tool_is_always_allowed_and_returns_json():
 
 
 def test_uia_tools_are_registered_with_fastmcp():
-    thread = _thread({"allow_window_management": True})
+    thread = _thread({"allow_elevated": True})
     thread._fsm_bridge = Mock()
     thread._action_layer = Mock()
     thread._memory = None
@@ -48,14 +48,14 @@ def test_uia_tools_are_registered_with_fastmcp():
     assert "uia_interact_element" in app._tool_manager._tools
 
 
-def test_uia_interaction_is_blocked_without_window_management_consent():
-    thread = _thread({"allow_window_management": False})
+def test_uia_interaction_is_blocked_without_elevated_consent():
+    thread = _thread({"allow_elevated": False})
 
     result = _handle_uia_interact_element(
         thread, {"name": "Save"}, "click", None, 42
     )
 
-    assert CONSENT_TOOL_MAP["uia_interact_element"] == "allow_window_management"
+    assert CONSENT_TOOL_MAP["uia_interact_element"] == "allow_elevated"
     assert _is_tool_allowed(thread, "uia_interact_element")[0] is False
     assert "blocked" in result["content"][0]["text"]
 
@@ -67,7 +67,7 @@ def test_uia_interaction_delegates_when_allowed():
         "result": "click completed",
         "error": None,
     }
-    thread = _thread({"allow_window_management": True})
+    thread = _thread({"allow_elevated": True})
     with patch("src.system.uia_navigator.UIANavigator", return_value=navigator):
         result = _handle_uia_interact_element(
             thread, {"automation_id": "saveButton"}, "click", None, 42

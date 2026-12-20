@@ -191,6 +191,10 @@ class OpencodeWorker(QThread):
                 self._fallback(category)
                 logger.warning("run: all parse strategies failed for %s (response_chars=%d category=%s)",
                                session_id[:8] if session_id else "?", len(raw or ""), category)
+                if category == "quota_exceeded":
+                    from src.observability import update_provider_health, record_llm_quota_error
+                    update_provider_health("opencode", False)
+                    record_llm_quota_error()
                 self.error.emit(category)
                 self.error_occurred.emit(category)
 

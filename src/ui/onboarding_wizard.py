@@ -74,19 +74,11 @@ class OnboardingWizard(QWizard):
         layout2 = QVBoxLayout(page2)
         layout2.addWidget(QLabel("What may Daemon (via its MCP tools) do on this machine? Tier 1 is safe; 2–3 are opt-in."))
         tier_specs = (
-            ("Tier 1: Passive (low risk)", (
-                ("allow_intrusive_animations", "Allow intrusive animations", True),
+            ("Tier 2: Elevated Actions", (
+                ("allow_elevated", "Allow elevated actions (audio, mouse, files, browser, UI)", False),
             )),
-            ("Tier 2: Workflow interference (medium risk)", (
-                ("allow_audio_disruptions", "Allow audio disruptions", False),
-                ("allow_browser_redirection", "Allow browser redirection", False),
-                ("allow_log_level_change", "Allow log level change", False),
-            )),
-            ("Tier 3: OS write access (high risk)", (
-                ("allow_clipboard_hijacking", "Allow clipboard hijacking", False),
-                ("allow_mouse_interference", "Allow mouse interference", False),
-                ("allow_keyboard_injection", "Allow keyboard injection", False),
-                ("allow_window_management", "Allow window management", False),
+            ("Tier 3: Dangerous Actions", (
+                ("allow_dangerous", "Allow dangerous actions (clipboard, screen capture, keyboard injection, shell/process/registry)", False),
             )),
         )
         self._consent_checkboxes: dict[str, QCheckBox] = {}
@@ -126,5 +118,5 @@ class OnboardingWizard(QWizard):
             "LLM_PROVIDER": "ollama" if self._ollama_radio.isChecked() else "opencode",
             "OLLAMA_URL": self._ollama_url_edit.text(),
             "OLLAMA_MODEL": self._ollama_model_edit.text(),
-            **{key: cb.isChecked() for key, cb in self._consent_checkboxes.items()},
+            **{key: cb.isChecked() for key, cb in self._consent_checkboxes.items() if key in {"allow_elevated", "allow_dangerous"}},
         }

@@ -222,6 +222,32 @@ class DaemonMetrics:
             registry=self._registry,
         )
 
+        # Event stream metrics
+        self.event_stream_state = Gauge(
+            "daemon_event_stream_state",
+            "Event stream state (0=offline, 1=online)",
+            registry=self._registry,
+        )
+        self.event_stream_retries_total = Counter(
+            "daemon_event_stream_retries_total",
+            "Total event stream connection retries",
+            registry=self._registry,
+        )
+
+        # Boredom metrics
+        self.boredom_fires_total = Counter(
+            "daemon_boredom_fires_total",
+            "Total boredom trigger fires",
+            registry=self._registry,
+        )
+
+        # LLM quota metrics
+        self.llm_quota_errors_total = Counter(
+            "daemon_llm_quota_errors_total",
+            "Total LLM quota errors",
+            registry=self._registry,
+        )
+
         # MCP metrics
         self.mcp_tool_calls_total = Counter(
             "daemon_mcp_tool_calls_total",
@@ -368,6 +394,26 @@ def update_request_queue_depth(request_type: str, value: int) -> None:
 def update_provider_health(provider: str, healthy: bool) -> None:
     if _metrics:
         _metrics.provider_health.labels(provider=provider).set(1 if healthy else 0)
+
+
+def update_event_stream_state(online: bool) -> None:
+    if _metrics:
+        _metrics.event_stream_state.set(1 if online else 0)
+
+
+def record_event_stream_retry() -> None:
+    if _metrics:
+        _metrics.event_stream_retries_total.inc()
+
+
+def record_boredom_fire() -> None:
+    if _metrics:
+        _metrics.boredom_fires_total.inc()
+
+
+def record_llm_quota_error() -> None:
+    if _metrics:
+        _metrics.llm_quota_errors_total.inc()
 
 
 def record_cache_hit(cache: str) -> None:

@@ -8,6 +8,15 @@ import warnings
 from typing import Literal
 from PyQt6.QtCore import QThread
 
+from src.system.process_manager import list_processes, kill_process
+from src.system.window_manager import list_windows, manage_window
+from src.system.audio import set_volume, mute_audio
+from src.system.power import power_action
+from src.system.file_io import write_file, copy_file, delete_file
+from src.system.registry import read_registry, write_registry
+from src.system.keyboard import key_combo
+from src.system.mouse import mouse_scroll, mouse_drag
+
 try:
     from pydantic_settings.exceptions import IncompleteFieldDefinitionWarning
 except ImportError:
@@ -98,7 +107,7 @@ def _validate_read_extension(file_path: str) -> bool:
     _, ext = os.path.splitext(file_path)
     return ext.lower() in ALLOWED_READ_EXTENSIONS
 
-# Never serve these by name, even with allow_memory_read: live config may
+# Never serve these by name, even with allow_dangerous: live config may
 # hold secrets on source-layout installs, and the brain file (template
 # data/daemon_brain_{pet_id}.json, {pet_id} substituted at boot) holds
 # memory+history+diary. Prefix covers daemon_brain_kenny.json and the
@@ -126,26 +135,45 @@ EXPRESSION_ACTIONS = frozenset({
 VALID_ACTIONS = FSM_ACTIONS | EXPRESSION_ACTIONS
 # Consent mapping for intrusive tools
 CONSENT_TOOL_MAP = {
-    "change_visual_state": "allow_intrusive_animations",
-    "read_clipboard": "allow_clipboard_hijacking",
-    "capture_blackmail_evidence": "allow_window_management",
-    "send_system_toast": "allow_audio_disruptions",
-    "simulate_keystroke": "allow_keyboard_injection",
-    "move_mouse": "allow_mouse_interference",
-    "browser_navigation": "allow_browser_redirection",
-    "get_screen_context": "allow_window_management",
-    "get_browser_context": "allow_browser_redirection",
-    "execute_os_action": "allow_window_management",
-    "trigger_pet_animation": "allow_intrusive_animations",
-    "uia_interact_element": "allow_window_management",
-    "vision_capture_screen": "allow_window_management",
-    "vision_click_coordinate": "allow_mouse_interference",
-    "set_reminder": "allow_audio_disruptions",
-    "set_log_level": "allow_log_level_change",
-    "get_memory": "allow_memory_read",
-    "query_memory": "allow_memory_read",
-    "get_diary": "allow_memory_read",
-    "read_file": "allow_memory_read",
+    # Safe tools (no consent needed)
+    "list_processes": None,
+    "list_windows": None,
+    "read_registry": None,
+
+    # Elevated tools (allow_elevated)
+    "change_visual_state": "allow_elevated",
+    "trigger_pet_animation": "allow_elevated",
+    "send_system_toast": "allow_elevated",
+    "set_reminder": "allow_elevated",
+    "set_log_level": "allow_elevated",
+    "move_mouse": "allow_elevated",
+    "vision_click_coordinate": "allow_elevated",
+    "browser_navigation": "allow_elevated",
+    "uia_interact_element": "allow_elevated",
+    "execute_os_action": "allow_elevated",
+    "set_volume": "allow_elevated",
+    "mute_audio": "allow_elevated",
+    "mouse_scroll": "allow_elevated",
+    "mouse_drag": "allow_elevated",
+    "write_file": "allow_elevated",
+    "copy_file": "allow_elevated",
+
+    # Dangerous tools (allow_dangerous)
+    "read_clipboard": "allow_dangerous",
+    "capture_blackmail_evidence": "allow_dangerous",
+    "vision_capture_screen": "allow_dangerous",
+    "simulate_keystroke": "allow_dangerous",
+    "kill_process": "allow_dangerous",
+    "manage_window": "allow_dangerous",
+    "power_action": "allow_dangerous",
+    "delete_file": "allow_dangerous",
+    "write_registry": "allow_dangerous",
+    "key_combo": "allow_dangerous",
+    "get_memory": "allow_dangerous",
+    "query_memory": "allow_dangerous",
+    "get_diary": "allow_dangerous",
+    "read_file": "allow_dangerous",
+    "get_browser_context": "allow_dangerous",
 }
 FEATURE_TOOL_MAP = {
     "change_visual_state": "pet_interaction",
@@ -355,6 +383,82 @@ def _create_fastmcp_app(server_thread, host: str = "127.0.0.1", port: int = 4097
             "metrics_initialized": bool(getattr(_obs, "_metrics", None)),
         })
 
+    @app.tool()
+    def list_processes() -> dict:
+        """List running processes with PID, name, and memory usage."""
+        return _handle_list_processes(server_thread)
+
+    @app.tool()
+    def kill_process(pid: int | None = None, name: str | None = None) -> dict:
+        """Terminate a process by PID or name."""
+        return _handle_kill_process(server_thread, pid, name)
+
+    @app.tool()
+    def list_windows() -> dict:
+        """List visible top-level windows with titles and HWNDs."""
+        return _handle_list_windows(server_thread)
+
+    @app.tool()
+    def manage_window(hwnd: int, action: str) -> dict:
+        """Perform action on window: minimize, maximize, restore, close, focus."""
+        return _handle_manage_window(server_thread, hwnd, action)
+
+    @app.tool()
+    def set_volume(level: float) -> dict:
+        """Set system master volume (0.0 to 1.0)."""
+        return _handle_set_volume(server_thread, level)
+
+    @app.tool()
+    def mute_audio(mute: bool = True) -> dict:
+        """Mute or unmute system audio."""
+        return _handle_mute_audio(server_thread, mute)
+
+    @app.tool()
+    def power_action(action: str) -> dict:
+        """Perform power action: sleep, hibernate, restart, shutdown."""
+        return _handle_power_action(server_thread, action)
+
+    @app.tool()
+    def write_file(file_path: str, content: str) -> dict:
+        """Write content to a file in the safe data directory."""
+        return _handle_write_file(server_thread, file_path, content)
+
+    @app.tool()
+    def copy_file(src_path: str, dst_path: str) -> dict:
+        """Copy a file from the project root to the safe data directory."""
+        return _handle_copy_file(server_thread, src_path, dst_path)
+
+    @app.tool()
+    def delete_file(file_path: str) -> dict:
+        """Delete a file from the safe data directory."""
+        return _handle_delete_file(server_thread, file_path)
+
+    @app.tool()
+    def read_registry(hive: str, key_path: str, value_name: str) -> dict:
+        """Read a Windows registry value."""
+        return _handle_read_registry(server_thread, hive, key_path, value_name)
+
+    @app.tool()
+    def write_registry(hive: str, key_path: str, value_name: str, value: str, value_type: str = "string") -> dict:
+        """Write a Windows registry value."""
+        return _handle_write_registry(server_thread, hive, key_path, value_name, value, value_type)
+
+    @app.tool()
+    def key_combo(keys: list[str]) -> dict:
+        """Send a sequence of key presses, including special keys."""
+        return _handle_key_combo(server_thread, keys)
+
+    @app.tool()
+    def mouse_scroll(dx: int, dy: int) -> dict:
+        """Scroll mouse horizontally (dx) and vertically (dy)."""
+        return _handle_mouse_scroll(server_thread, dx, dy)
+
+    @app.tool()
+    def mouse_drag(start_x: int, start_y: int, end_x: int, end_y: int, button: str = "left") -> dict:
+        """Drag mouse from start coordinate to end coordinate."""
+        return _handle_mouse_drag(server_thread, start_x, start_y, end_x, end_y, button)
+
+    # Existing tools that were previously gated by consent keys but now use tiers:
     @app.tool()
     def change_visual_state(
         action: str,
@@ -582,6 +686,97 @@ def extract_consent_config(nested_config: dict | None) -> dict:
     if not nested_config:
         return {}
     return nested_config.get("consent", {}) or {}
+
+
+def _handle_list_processes(server_thread) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "list_processes")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(list_processes())}]}
+
+def _handle_kill_process(server_thread, pid: int | None = None, name: str | None = None) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "kill_process")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(kill_process(pid=pid, name=name))}]}
+
+def _handle_list_windows(server_thread) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "list_windows")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(list_windows())}]}
+
+def _handle_manage_window(server_thread, hwnd: int, action: str) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "manage_window")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(manage_window(hwnd=hwnd, action=action))}]}
+
+def _handle_set_volume(server_thread, level: float) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "set_volume")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(set_volume(level=level))}]}
+
+def _handle_mute_audio(server_thread, mute: bool = True) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "mute_audio")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(mute_audio(mute=mute))}]}
+
+def _handle_power_action(server_thread, action: str) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "power_action")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(power_action(action=action))}]}
+
+def _handle_write_file(server_thread, file_path: str, content: str) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "write_file")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(write_file(file_path=file_path, content=content))}]}
+
+def _handle_copy_file(server_thread, src_path: str, dst_path: str) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "copy_file")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(copy_file(src_path=src_path, dst_path=dst_path))}]}
+
+def _handle_delete_file(server_thread, file_path: str) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "delete_file")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(delete_file(file_path=file_path))}]}
+
+def _handle_read_registry(server_thread, hive: str, key_path: str, value_name: str) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "read_registry")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(read_registry(hive=hive, key_path=key_path, value_name=value_name))}]}
+
+def _handle_write_registry(server_thread, hive: str, key_path: str, value_name: str, value: str, value_type: str = "string") -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "write_registry")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(write_registry(hive=hive, key_path=key_path, value_name=value_name, value=value, value_type=value_type))}]}
+
+def _handle_key_combo(server_thread, keys: list[str]) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "key_combo")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(key_combo(keys=keys))}]}
+
+def _handle_mouse_scroll(server_thread, dx: int, dy: int) -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "mouse_scroll")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(mouse_scroll(dx=dx, dy=dy))}]}
+
+def _handle_mouse_drag(server_thread, start_x: int, start_y: int, end_x: int, end_y: int, button: str = "left") -> dict:
+    allowed, err = _is_tool_allowed(server_thread, "mouse_drag")
+    if not allowed:
+        return {"content": [{"type": "text", "text": err}]}
+    return {"content": [{"type": "text", "text": json.dumps(mouse_drag(start_x=start_x, start_y=start_y, end_x=end_x, end_y=end_y, button=button))}]}
 
 
 def _handle_change_visual_state(
