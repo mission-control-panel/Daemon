@@ -112,13 +112,8 @@ class TestMCPToolRegistration:
         # Create a mock server thread
         mock_thread = Mock(spec=MCPServerThread)
         mock_thread._config = {
-            "allow_intrusive_animations": True,
-            "allow_clipboard_hijacking": True,
-            "allow_window_management": True,
-            "allow_audio_disruptions": True,
-            "allow_keyboard_injection": True,
-            "allow_mouse_interference": True,
-            "allow_browser_redirection": True,
+            "allow_elevated": True,
+            "allow_dangerous": True,
         }
         mock_thread._fsm_bridge = Mock()
         mock_thread._action_layer = Mock()
@@ -138,7 +133,7 @@ class TestMCPToolRegistration:
         """Verify consent-gated tool returns error when consent=False."""
         mock_thread = Mock(spec=MCPServerThread)
         mock_thread._config = {
-            "allow_clipboard_hijacking": False,  # Explicitly deny clipboard access
+            "allow_dangerous": False,  # Explicitly deny clipboard access
         }
 
         # Test that _is_tool_allowed returns False for blocked tool
@@ -163,7 +158,7 @@ class TestMCPToolRegistration:
             # Test the handler with mocked clipboard
             mock_thread = Mock(spec=MCPServerThread)
             mock_thread._config = {
-                "allow_clipboard_hijacking": True,
+                "allow_dangerous": True,
             }
             
             # We can't easily mock the internal _read_clipboard call
@@ -178,7 +173,7 @@ class TestMCPToolRegistration:
         """Verify execute_os_action blocked without consent."""
         mock_thread = Mock(spec=MCPServerThread)
         mock_thread._config = {
-            "allow_window_management": False,  # Deny window management
+            "allow_elevated": False,  # Deny OS action access
         }
 
         # Test that tool is blocked without consent
@@ -189,7 +184,7 @@ class TestMCPToolRegistration:
     def test_trigger_pet_animation_invalid_state(self):
         """Verify invalid state returns error."""
         mock_thread = Mock(spec=MCPServerThread)
-        mock_thread._config = {"allow_intrusive_animations": True}
+        mock_thread._config = {"allow_elevated": True}
         mock_thread._features = {}
         mock_thread._fsm_bridge = Mock()
         mock_thread._action_layer = Mock()
@@ -203,7 +198,7 @@ class TestMCPToolRegistration:
         """Basic smoke test for get_screen_context."""
         mock_thread = Mock(spec=MCPServerThread)
         mock_thread._config = {
-            "allow_window_management": True,
+            "allow_elevated": True,
         }
 
         # Test the handler
@@ -221,32 +216,32 @@ class TestMCPConsentDangerousTools:
         return t
 
     def test_execute_os_action_blocked_without_consent(self):
-        t = self._thread({"allow_window_management": False})
+        t = self._thread({"allow_dangerous": False})
         allowed, _ = _is_tool_allowed(t, "execute_os_action")
         assert allowed is False
         with patch("src.mcp_server.Application", create=True):
             result = _handle_execute_os_action(t, "click", 1, 1, "", False)
         assert any("blocked" in c["text"] for c in result["content"])
 
-    def test_get_screen_context_blocked_without_consent(self):
-        t = self._thread({"allow_window_management": False})
-        assert _is_tool_allowed(t, "get_screen_context")[0] is False
+    def test_vision_capture_blocked_without_consent(self):
+        t = self._thread({"allow_dangerous": False})
+        assert _is_tool_allowed(t, "vision_capture_screen")[0] is False
 
     def test_get_browser_context_blocked_without_consent(self):
-        t = self._thread({"allow_browser_redirection": False})
+        t = self._thread({"allow_elevated": False})
         assert _is_tool_allowed(t, "get_browser_context")[0] is False
 
     def test_dangerous_tools_allowed_with_consent(self):
-        t = self._thread({"allow_window_management": True, "allow_browser_redirection": True})
+        t = self._thread({"allow_elevated": True, "allow_dangerous": True})
         assert _is_tool_allowed(t, "execute_os_action")[0] is True
-        assert _is_tool_allowed(t, "get_screen_context")[0] is True
+        assert _is_tool_allowed(t, "vision_capture_screen")[0] is True
         assert _is_tool_allowed(t, "get_browser_context")[0] is True
 
 
 class TestExtractConsentConfig:
     def test_pulls_subdict(self):
-        nested = {"consent": {"allow_window_management": True}, "llm": {}}
-        assert extract_consent_config(nested) == {"allow_window_management": True}
+        nested = {"consent": {"allow_elevated": True}, "llm": {}}
+        assert extract_consent_config(nested) == {"allow_elevated": True}
 
     def test_missing_returns_empty(self):
         assert extract_consent_config({"llm": {}}) == {}
@@ -264,11 +259,11 @@ class TestSetLogLevel:
         import logging
         root_before = logging.getLogger().level
         src_before = logging.getLogger("src").level
-        _handle_set_log_level(self._thread({"allow_log_level_change": True}), "DEBUG")
+        _handle_set_log_level(self._thread({"allow_elevated": True}), "DEBUG")
         try:
             assert logging.getLogger().level == root_before
             assert logging.getLogger("src").level == logging.DEBUG
-            assert CONSENT_TOOL_MAP["set_log_level"] == "allow_log_level_change"
+            assert CONSENT_TOOL_MAP["set_log_level"] == "allow_elevated"
         finally:
             # Restore original 'src' level to avoid leaking state into other tests
             logging.getLogger("src").setLevel(src_before)
@@ -276,7 +271,7 @@ class TestSetLogLevel:
     def test_blocked_when_consent_false(self):
         import logging
         src_before = logging.getLogger("src").level
-        result = _handle_set_log_level(self._thread({"allow_log_level_change": False}), "DEBUG")
+        result = _handle_set_log_level(self._thread({"allow_elevated": False}), "DEBUG")
         assert any("blocked" in c["text"] for c in result["content"])
         assert logging.getLogger("src").level == src_before
 
@@ -298,11 +293,11 @@ class TestSetReminderConsent:
         return t
 
     def test_blocked_when_consent_false(self):
-        t = self._thread({"allow_audio_disruptions": False})
+        t = self._thread({"allow_elevated": False})
         result = _handle_set_reminder(t, "stretch", 5)
         assert any("blocked" in c["text"] for c in result["content"])
         t._fsm_bridge.reminder_request.emit.assert_not_called()
-        assert CONSENT_TOOL_MAP["set_reminder"] == "allow_audio_disruptions"
+        assert CONSENT_TOOL_MAP["set_reminder"] == "allow_elevated"
 
     def test_blocked_when_config_none(self):
         t = self._thread(None)
@@ -311,7 +306,7 @@ class TestSetReminderConsent:
         t._fsm_bridge.reminder_request.emit.assert_not_called()
 
     def test_allowed_when_consent_true(self):
-        t = self._thread({"allow_audio_disruptions": True})
+        t = self._thread({"allow_elevated": True})
 
         def _emit(action, data):
             assert action == "set"
@@ -338,7 +333,7 @@ class TestUngatedReadToolFailOpen:
 class TestTriggerPetAnimationConsent:
     def test_blocked_without_consent(self):
         t = Mock(spec=MCPServerThread)
-        t._config = {"allow_intrusive_animations": False}
+        t._config = {"allow_elevated": False}
         t._fsm_bridge = Mock()
         t._action_layer = Mock()
         # "fall" is an invalid state, but the consent check returns "blocked"
@@ -412,7 +407,7 @@ class TestReadFileCacheStatKey:
 
     def _thread(self):
         t = Mock(spec=MCPServerThread)
-        t._config = {"allow_memory_read": True}
+        t._config = {"allow_dangerous": True}
         t._features = {}
         return t
 
@@ -483,27 +478,28 @@ class TestMemoryReadConsentAndDenyList:
 
     def test_consent_map_gates_memory_read_tools(self):
         for tool in ("get_memory", "query_memory", "get_diary", "read_file"):
-            assert CONSENT_TOOL_MAP[tool] == "allow_memory_read", tool
+            assert CONSENT_TOOL_MAP[tool] == "allow_dangerous", tool
 
-    def test_template_defaults_allow_memory_read_false(self):
+    def test_template_defaults_allow_elevated_false(self):
         template = json.loads(Path("assets/daemon_config_template.json").read_text(encoding="utf-8"))
-        assert template["consent"]["allow_memory_read"] is False
+        assert template["consent"]["allow_elevated"] is False
+        assert template["consent"]["allow_dangerous"] is False
 
     def test_get_memory_blocked_without_consent(self):
-        result = _handle_get_memory(self._thread({}))
+        result = _handle_get_memory(self._thread({"allow_dangerous": False}))
         assert "blocked" in self._text(result)
         assert "blue" not in self._text(result)
 
     def test_get_memory_blocked_when_consent_false(self):
-        result = _handle_get_memory(self._thread({"allow_memory_read": False}))
+        result = _handle_get_memory(self._thread({"allow_dangerous": False}))
         assert "blocked" in self._text(result)
 
     def test_get_memory_works_with_consent(self):
-        result = _handle_get_memory(self._thread({"allow_memory_read": True}))
+        result = _handle_get_memory(self._thread({"allow_dangerous": True}))
         assert "blue" in self._text(result)
 
     def test_query_memory_and_get_diary_blocked_without_consent(self):
-        t = self._thread({})
+        t = self._thread({"allow_dangerous": False})
         assert "blocked" in self._text(_handle_query_memory(t, "memory", None, 10))
         assert "blocked" in self._text(_handle_get_diary(t, 5))
 
@@ -514,7 +510,7 @@ class TestMemoryReadConsentAndDenyList:
         )
         (tmp_path / "daemon_config.json").write_text('{"secret": "nope"}', encoding="utf-8")
         (tmp_path / "daemon_brain_kenny.json").write_text('{"facts": {}}', encoding="utf-8")
-        t = self._thread({"allow_memory_read": True})
+        t = self._thread({"allow_dangerous": True})
         for path in ("daemon_config.json", "data/daemon_config.json", "daemon_brain_kenny.json"):
             text = self._text(_handle_read_file(t, path, None, None))
             assert "denied" in text.lower() or "blocked" in text.lower(), path
@@ -526,11 +522,11 @@ class TestMemoryReadConsentAndDenyList:
             lambda rel, root=None: os.path.normpath(os.path.join(str(tmp_path), rel)),
         )
         (tmp_path / "note.txt").write_text("hi\n", encoding="utf-8")
-        text = self._text(_handle_read_file(self._thread({}), "note.txt", None, None))
+        text = self._text(_handle_read_file(self._thread({"allow_dangerous": False}), "note.txt", None, None))
         assert "blocked" in text
 
     def test_query_memory_negative_limit_returns_empty(self):
-        t = self._thread({"allow_memory_read": True})
+        t = self._thread({"allow_dangerous": True})
         t._memory.get_all.return_value = {"a": "1", "b": "2", "c": "3"}
         result = _handle_query_memory(t, "memory", None, -1)
         assert json.loads(self._text(result)) == []
@@ -538,14 +534,14 @@ class TestMemoryReadConsentAndDenyList:
         assert json.loads(self._text(result)) == []
 
     def test_get_memory_output_capped(self):
-        t = self._thread({"allow_memory_read": True})
+        t = self._thread({"allow_dangerous": True})
         t._memory.get_all.return_value = {"big": "x" * 20000}
         text = self._text(_handle_get_memory(t))
         assert len(text) <= 8020
         assert "truncated" in text
 
     def test_git_diff_calls_pass_timeout(self):
-        t = self._thread({"allow_memory_read": True})
+        t = self._thread({"allow_dangerous": True})
         with patch("subprocess.check_output", side_effect=["", "", "lastdiff"]) as co:
             result = _handle_get_recent_git_diff(t)
         assert co.call_count == 3
@@ -565,7 +561,7 @@ class TestMemoryReadConsentAndDenyList:
 
     def test_read_file_denies_symlink_to_denied_file(self, tmp_path, monkeypatch):
         monkeypatch.setattr("src.mcp_server._validate_mcp_path", self._symlink_denied(tmp_path))
-        t = self._thread({"allow_memory_read": True})
+        t = self._thread({"allow_dangerous": True})
         text = self._text(_handle_read_file(t, "notes.txt", None, None))
         assert "denied" in text.lower()
         assert "nope" not in text
@@ -573,7 +569,7 @@ class TestMemoryReadConsentAndDenyList:
     def test_list_directory_omits_symlink_to_denied_file(self, tmp_path, monkeypatch):
         monkeypatch.setattr("src.mcp_server._validate_mcp_path", self._symlink_denied(tmp_path))
         (tmp_path / "keep.txt").write_text("hi", encoding="utf-8")
-        result = _handle_list_directory(self._thread({"allow_memory_read": True}), ".")
+        result = _handle_list_directory(self._thread({"allow_dangerous": True}), ".")
         names = [e["name"] for e in json.loads(self._text(result))]
         assert "keep.txt" in names
         assert "notes.txt" not in names

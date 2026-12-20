@@ -99,13 +99,8 @@ def test_flatten_and_unflatten_config():
             "pitch": 1.2
         },
         "consent": {
-            "allow_intrusive_animations": True,
-            "allow_audio_disruptions": False,
-            "allow_browser_redirection": True,
-            "allow_clipboard_hijacking": False,
-            "allow_mouse_interference": False,
-            "allow_window_management": False,
-            "allow_keyboard_injection": False
+            "allow_elevated": True,
+            "allow_dangerous": False
         },
         "window": {
             "monitor": True

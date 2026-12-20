@@ -275,23 +275,86 @@ class TestBehaviorControllerBoredomBackoff(unittest.TestCase):
                 controller.tick(1.0)
         self.assertEqual(controller._idle_backoff_seconds, 300.0)
 
-    def test_context_change_resets_backoff(self):
+    def test_backoff_persists_across_context_change(self):
+        """Test that boredom backoff persists across window title changes.
+
+        This test ensures that _idle_backoff_seconds is not reset on window title
+        changes unless APM > 0 or user input occurs.
+        """
         controller = _make_controller()
-        controller._idle_backoff_seconds = 120.0
+        controller._idle_backoff_seconds = 120.0  # Pre-existing backoff
         controller._last_context_snapshot = ("old", 0, 0, 0)
-        # Simulate context change
+        controller._last_boredom_fsm_time = time.time()  # Prevent immediate fire
+
+        # Simulate a context change (e.g., window title change)
         with patch.object(
             controller, "_get_context_signature",
             return_value=("new", 5, 10, 42),
         ):
             with patch.object(controller, "_is_context_stable", return_value=False):
                 controller._idle_seconds = 60
-                controller._current_apm = 0
+                controller._current_apm = 0  # No user activity
+                # No typing activity either
+                no_typing = MagicMock()
+                no_typing.get_context.return_value = ""
+                controller._typing_buffer = no_typing
                 controller.tick(1.0)
-        self.assertEqual(
-            controller._idle_backoff_seconds,
-            controller._base_boredom_interval,
-        )
+
+        # Backoff should persist because APM is 0 and no user input occurred
+        self.assertEqual(controller._idle_backoff_seconds, 120.0)
+
+    def test_backoff_resets_on_activity(self):
+        """Test that boredom backoff resets on user activity.
+
+        This test ensures that _idle_backoff_seconds resets to base_boredom_interval
+        when APM > 0 or user input occurs.
+        """
+        controller = _make_controller()
+        controller._idle_backoff_seconds = 120.0  # Pre-existing backoff
+        controller._last_context_snapshot = ("old", 0, 0, 0)
+        controller._last_boredom_fsm_time = time.time()  # Prevent immediate fire
+
+        # Simulate a context change (e.g., window title change)
+        with patch.object(
+            controller, "_get_context_signature",
+            return_value=("new", 5, 10, 42),
+        ):
+            with patch.object(controller, "_is_context_stable", return_value=False):
+                controller._idle_seconds = 60
+                controller._current_apm = 42  # User activity (APM > 0)
+                controller.tick(1.0)
+
+        # Backoff should reset to base_boredom_interval on user activity
+        self.assertEqual(controller._idle_backoff_seconds, controller._base_boredom_interval)
+
+    def test_backoff_resets_on_typing_activity_even_with_zero_apm(self):
+        """Backoff resets on recent typing even when APM is 0.
+
+        User activity = APM > 0 OR recent typing event (design A1 i).
+        Typing while APM lags at 0 must still reset the backoff.
+        """
+        controller = _make_controller()
+        controller._idle_backoff_seconds = 120.0  # Pre-existing backoff
+        controller._last_context_snapshot = ("old", 0, 0, 0)
+        controller._last_boredom_fsm_time = time.time()  # Prevent immediate fire
+
+        # Recent typing present in the buffer (user is typing)
+        typing_mock = MagicMock()
+        typing_mock.get_context.return_value = "Recent Typing:\n  > hello world"
+        controller._typing_buffer = typing_mock
+
+        # Simulate a context change (window/typing signature shifted)
+        with patch.object(
+            controller, "_get_context_signature",
+            return_value=("new", 0, 20, 42),
+        ):
+            with patch.object(controller, "_is_context_stable", return_value=False):
+                controller._idle_seconds = 60
+                controller._current_apm = 0  # APM still 0, but typing happened
+                controller.tick(1.0)
+
+        # Backoff must reset to base because typing = user activity
+        self.assertEqual(controller._idle_backoff_seconds, controller._base_boredom_interval)
 
 
 class TestBehaviorControllerContextStability(unittest.TestCase):

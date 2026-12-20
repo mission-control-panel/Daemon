@@ -55,16 +55,6 @@ def test_bubble_queue_cleared_on_sleep_entry(safe_pet_window):
     assert safe_pet_window._bubble_text == ""
 
 
-@pytest.mark.fast
-def test_boredom_timer_reset_on_sleep_entry(safe_pet_window):
-    from src.pet_fsm import PetState
-    from src.constants import BOREDOM_TIMEOUT_SEC
-    safe_pet_window._boredom_timer_ms = 90000
-    safe_pet_window._fsm.current_state = PetState.IDLE
-    safe_pet_window._fsm.update = lambda dt, ctx: PetState.SLEEP
-    safe_pet_window._tick()
-    assert safe_pet_window._boredom_timer_ms == BOREDOM_TIMEOUT_SEC * 1000
-
 
 @pytest.mark.fast
 def test_input_field_clamped_left_edge(safe_pet_window):
@@ -268,23 +258,23 @@ def test_seed_diary_marks_coalescer_dirty(safe_pet_window):
 
 
 def test_settings_log_level_consent_round_trips(safe_pet_window):
-    """allow_log_level_change=True in config reaches the dialog and
-    survives _save_settings instead of being reset to the default (B3)."""
+    """allow_elevated=True in config reaches the dialog and
+    survives _save_settings instead of being reset to the default."""
     from src.ui.settings_dialog import SettingsDialog
     window = safe_pet_window
-    window._config.setdefault("consent", {})["allow_log_level_change"] = True
+    window._config.setdefault("consent", {})["allow_elevated"] = True
     window._open_settings()
     dlg = window.findChild(SettingsDialog)
     assert dlg is not None
     try:
-        assert dlg._cb_log_level_change.isChecked() is True
+        assert dlg._cb_allow_elevated.isChecked() is True
         values = dlg.get_values()
-        assert values["allow_log_level_change"] is True
+        assert values["allow_elevated"] is True
         saved = {}
         with patch("src.config.save_config", lambda cfg: saved.update(cfg)):
             window._save_settings(values)
-        assert saved["consent"]["allow_log_level_change"] is True
-        assert window._config["consent"]["allow_log_level_change"] is True
+        assert saved["consent"]["allow_elevated"] is True
+        assert window._config["consent"]["allow_elevated"] is True
     finally:
         dlg.close()
         dlg.deleteLater()
@@ -774,7 +764,7 @@ def test_tick_sleep_no_bubble_skips_repaint(safe_pet_window, monkeypatch):
     w._bubble_text = ""
     w._bubble_rect = QRect()
     w._bubble_timer_ms = 0
-    w._boredom_timer_ms = 90000
+    
     w._pet_x, w._pet_y = 200, 400
     monkeypatch.setattr(w, "_update_ground_y", lambda *a, **k: None)
     w._tick()
@@ -794,7 +784,7 @@ def test_tick_awake_schedules_partial_update_with_rect(safe_pet_window, monkeypa
     w._bubble_text = ""
     w._bubble_rect = QRect()
     w._bubble_timer_ms = 0
-    w._boredom_timer_ms = 90000
+    
     w._pet_x, w._pet_y = 200, 400
     monkeypatch.setattr(w, "_update_ground_y", lambda *a, **k: None)
     w._tick()
@@ -856,7 +846,7 @@ def test_tick_repaint_full_update_while_particles_alive(safe_pet_window, monkeyp
     w._bubble_text = ""
     w._bubble_rect = QRect()
     w._bubble_timer_ms = 0
-    w._boredom_timer_ms = 90000
+    
     w._pet_x, w._pet_y = 200, 400
     w._animator._particles.particles.append({})
     w._schedule_tick_repaint(w._pet_rect(), QRect(), PetState.IDLE)

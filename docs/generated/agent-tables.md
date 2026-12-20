@@ -3,38 +3,53 @@
 
 # Generated agent tables
 
-- MCP tools (`src/mcp_server.py`, `@app.tool()`): **29**
-- Source files (`src/**/*.py`): **69**
-- Test files (`tests/**/test_*.py`): **118**
+- MCP tools (`src/mcp_server.py`, `@app.tool()`): **44**
+- Source files (`src/**/*.py`): **77**
+- Test files (`tests/**/test_*.py`): **120**
 
 | # | Tool | Gate | Params |
 |---|------|------|--------|
-| 1 | `change_visual_state` | allow_intrusive_animations | action, layer, duration_ms, target_x, target_y |
-| 2 | `read_clipboard` | allow_clipboard_hijacking | — |
-| 3 | `capture_blackmail_evidence` | allow_window_management | — |
-| 4 | `send_system_toast` | allow_audio_disruptions | title, message |
-| 5 | `list_directory` | always allowed | relative_path |
-| 6 | `read_file` | allow_memory_read | file_path, start_line, end_line |
-| 7 | `search_codebase` | always allowed | search_term |
-| 8 | `get_memory` | allow_memory_read | — |
-| 9 | `get_diary` | allow_memory_read | limit |
-| 10 | `simulate_keystroke` | allow_keyboard_injection | keys |
-| 11 | `move_mouse` | allow_mouse_interference | x, y, click |
-| 12 | `browser_navigation` | allow_browser_redirection | url |
-| 13 | `set_log_level` | allow_log_level_change | level |
-| 14 | `get_screen_time` | always allowed | — |
-| 15 | `get_activity_metrics` | always allowed | — |
-| 16 | `get_recent_git_diff` | always allowed | — |
-| 17 | `set_reminder` | allow_audio_disruptions | message, time_minutes |
-| 18 | `get_reminders` | always allowed | — |
-| 19 | `dismiss_reminder` | always allowed | id |
-| 20 | `query_memory` | allow_memory_read | type, keyword, limit |
-| 21 | `query_semantic_memory` | feature:memory_sync | query, limit |
-| 22 | `get_screen_context` | allow_window_management | — |
-| 23 | `get_browser_context` | allow_browser_redirection | — |
-| 24 | `execute_os_action` | allow_window_management | action, x, y, text, use_clipboard |
-| 25 | `trigger_pet_animation` | allow_intrusive_animations | state |
-| 26 | `uia_get_window_tree` | feature:desktop_interaction | window_handle, max_depth |
-| 27 | `uia_interact_element` | allow_window_management | query, action, text, window_handle |
-| 28 | `vision_capture_screen` | allow_window_management | region, add_grid, add_som |
-| 29 | `vision_click_coordinate` | allow_mouse_interference | x, y, click_type, smooth, duration |
+| 1 | `list_processes` | always allowed | — |
+| 2 | `kill_process` | allow_dangerous | pid, name |
+| 3 | `list_windows` | always allowed | — |
+| 4 | `manage_window` | allow_dangerous | hwnd, action |
+| 5 | `set_volume` | allow_elevated | level |
+| 6 | `mute_audio` | allow_elevated | mute |
+| 7 | `power_action` | allow_dangerous | action |
+| 8 | `write_file` | allow_elevated | file_path, content |
+| 9 | `copy_file` | allow_elevated | src_path, dst_path |
+| 10 | `delete_file` | allow_dangerous | file_path |
+| 11 | `read_registry` | always allowed | hive, key_path, value_name |
+| 12 | `write_registry` | allow_dangerous | hive, key_path, value_name, value, value_type |
+| 13 | `key_combo` | allow_dangerous | keys |
+| 14 | `mouse_scroll` | allow_elevated | dx, dy |
+| 15 | `mouse_drag` | allow_elevated | start_x, start_y, end_x, end_y, button |
+| 16 | `change_visual_state` | allow_elevated | action, layer, duration_ms, target_x, target_y |
+| 17 | `read_clipboard` | allow_dangerous | — |
+| 18 | `capture_blackmail_evidence` | allow_dangerous | — |
+| 19 | `send_system_toast` | allow_elevated | title, message |
+| 20 | `list_directory` | always allowed | relative_path |
+| 21 | `read_file` | allow_dangerous | file_path, start_line, end_line |
+| 22 | `search_codebase` | always allowed | search_term |
+| 23 | `get_memory` | allow_dangerous | — |
+| 24 | `get_diary` | allow_dangerous | limit |
+| 25 | `simulate_keystroke` | allow_dangerous | keys |
+| 26 | `move_mouse` | allow_elevated | x, y, click |
+| 27 | `browser_navigation` | allow_elevated | url |
+| 28 | `set_log_level` | allow_elevated | level |
+| 29 | `get_screen_time` | always allowed | — |
+| 30 | `get_activity_metrics` | always allowed | — |
+| 31 | `get_recent_git_diff` | always allowed | — |
+| 32 | `set_reminder` | allow_elevated | message, time_minutes |
+| 33 | `get_reminders` | always allowed | — |
+| 34 | `dismiss_reminder` | always allowed | id |
+| 35 | `query_memory` | allow_dangerous | type, keyword, limit |
+| 36 | `query_semantic_memory` | feature:memory_sync | query, limit |
+| 37 | `get_screen_context` | feature:desktop_interaction | — |
+| 38 | `get_browser_context` | allow_dangerous | — |
+| 39 | `execute_os_action` | allow_elevated | action, x, y, text, use_clipboard |
+| 40 | `trigger_pet_animation` | allow_elevated | state |
+| 41 | `uia_get_window_tree` | feature:desktop_interaction | window_handle, max_depth |
+| 42 | `uia_interact_element` | allow_elevated | query, action, text, window_handle |
+| 43 | `vision_capture_screen` | allow_dangerous | region, add_grid, add_som |
+| 44 | `vision_click_coordinate` | allow_elevated | x, y, click_type, smooth, duration |

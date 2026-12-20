@@ -13,11 +13,11 @@ logger = logging.getLogger(__name__)
 class EventStreamWorker(QThread):
     MAX_CONSECUTIVE_FAILURES = 10
 
-    lsp_error_detected = pyqtSignal(dict)
-    lsp_error_cleared = pyqtSignal()
     command_completed = pyqtSignal(str, int)
     file_edited = pyqtSignal(str)
     auth_failed = pyqtSignal()
+    stream_offline = pyqtSignal()
+    stream_recovered = pyqtSignal()
 
     def __init__(self, server_url: str = DEFAULT_SERVER_URL):
         super().__init__()
@@ -60,6 +60,9 @@ class EventStreamWorker(QThread):
                 backoff = 3
                 self._consecutive_failures = 0
                 self._auth_failures = 0
+                self.stream_recovered.emit()
+                from src.observability import update_event_stream_state
+                update_event_stream_state(True)
                 for line in self._response.iter_lines():
                     if not self._running:
                         break
@@ -74,10 +77,6 @@ class EventStreamWorker(QThread):
             except Exception as e:
                 if self._running:
                     self._consecutive_failures += 1
-                    if self._consecutive_failures >= self.MAX_CONSECUTIVE_FAILURES:
-                        logger.info("EventStreamWorker disabled")
-                        self._running = False
-                        break
                     was_offline = True
                     if self._consecutive_failures == 1 or self._consecutive_failures in (3, 5, 8):
                         logger.warning(
@@ -86,6 +85,21 @@ class EventStreamWorker(QThread):
                             self.MAX_CONSECUTIVE_FAILURES,
                             backoff,
                         )
+                        self.stream_offline.emit()
+                        from src.observability import update_event_stream_state, record_event_stream_retry
+                        update_event_stream_state(False)
+                        record_event_stream_retry()
+                    elif self._consecutive_failures in (20, 50):
+                        logger.info(
+                            "EventStreamWorker offline (failure %d/%d); retrying in %ds",
+                            self._consecutive_failures,
+                            self.MAX_CONSECUTIVE_FAILURES,
+                            backoff,
+                        )
+                        self.stream_offline.emit()
+                        from src.observability import update_event_stream_state, record_event_stream_retry
+                        update_event_stream_state(False)
+                        record_event_stream_retry()
                     time.sleep(backoff)
                     backoff = min(backoff * 2, 15)
             finally:

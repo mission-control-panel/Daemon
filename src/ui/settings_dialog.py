@@ -38,14 +38,7 @@ class SettingsDialog(QDialog):
                  pet_speed: float = 1.0, tts_enabled: bool = True,
                  tts_rate: int = 220, tts_volume: float = 1.0,
                  tts_voice_id: str | None = None, chattiness: float = 1.0,
-                 allow_intrusive_animations: bool = True,
-                 allow_audio_disruptions: bool = False,
-                 allow_browser_redirection: bool = False,
-                 allow_clipboard_hijacking: bool = False,
-                 allow_mouse_interference: bool = False,
-                 allow_keyboard_injection: bool = False,
-                 allow_window_management: bool = False,
-                 allow_log_level_change: bool = False,
+                 allow_elevated: bool = False, allow_dangerous: bool = False,
                  feature_pet_interaction: bool = True,
                  feature_memory_sync: bool = True,
                  feature_code_intelligence: bool = True,
@@ -208,57 +201,24 @@ class SettingsDialog(QDialog):
             self._feature_checkboxes[key] = checkbox
         tab3_layout.addWidget(features_group)
 
-        tier1 = QGroupBox("Tier 1: Passive Annoyance (Low Risk)")
-        tier1_layout = QVBoxLayout(tier1)
-        self._cb_intrusive_animations = QCheckBox("Allow intrusive animations")
-        self._cb_intrusive_animations.setChecked(allow_intrusive_animations)
-        self._cb_intrusive_animations.toggled.connect(self.value_changed.emit)
-        tier1_layout.addWidget(self._cb_intrusive_animations)
-        tab3_layout.addWidget(tier1)
+        tier_elevated = QGroupBox("Tier 2: Elevated Actions (Medium Risk)")
+        tier_elevated_layout = QVBoxLayout(tier_elevated)
+        self._cb_allow_elevated = QCheckBox("Allow elevated actions")
+        self._cb_allow_elevated.setChecked(allow_elevated)
+        self._cb_allow_elevated.setToolTip("Allow audio adjustments, mouse movement, browser navigation, file writes, and UI interactions.")
+        self._cb_allow_elevated.toggled.connect(self.value_changed.emit)
+        tier_elevated_layout.addWidget(self._cb_allow_elevated)
+        tab3_layout.addWidget(tier_elevated)
 
-        tier2 = QGroupBox("Tier 2: Workflow Interference (Medium Risk)")
-        tier2_layout = QVBoxLayout(tier2)
-        self._cb_audio_disruptions = QCheckBox("Allow audio disruptions")
-        self._cb_audio_disruptions.setChecked(allow_audio_disruptions)
-        self._cb_audio_disruptions.toggled.connect(self.value_changed.emit)
-        tier2_layout.addWidget(self._cb_audio_disruptions)
-        self._cb_browser_redirection = QCheckBox("Allow browser redirection")
-        self._cb_browser_redirection.setChecked(allow_browser_redirection)
-        self._cb_browser_redirection.toggled.connect(self.value_changed.emit)
-        tier2_layout.addWidget(self._cb_browser_redirection)
-        self._cb_log_level_change = QCheckBox("Allow log level change")
-        self._cb_log_level_change.setChecked(allow_log_level_change)
-        self._cb_log_level_change.toggled.connect(self.value_changed.emit)
-        tier2_layout.addWidget(self._cb_log_level_change)
-        tab3_layout.addWidget(tier2)
-
-        tier3 = QGroupBox("Tier 3: OS Write Access (High Risk - EXPERIMENTAL)")
-        tier3.setStyleSheet(f"QGroupBox {{ color: {DANGER_COLOR}; font-weight: bold; }}")
-        tier3_layout = QVBoxLayout(tier3)
-        self._cb_clipboard_hijacking = QCheckBox("Allow clipboard hijacking")
-        self._cb_clipboard_hijacking.setChecked(allow_clipboard_hijacking)
-        self._cb_clipboard_hijacking.toggled.connect(self.value_changed.emit)
-        tier3_layout.addWidget(self._cb_clipboard_hijacking)
-        self._cb_mouse_interference = QCheckBox("Allow mouse interference")
-        self._cb_mouse_interference.setChecked(allow_mouse_interference)
-        self._cb_mouse_interference.toggled.connect(self.value_changed.emit)
-        tier3_layout.addWidget(self._cb_mouse_interference)
-        self._cb_keyboard_injection = QCheckBox("Allow keyboard injection")
-        self._cb_keyboard_injection.setChecked(allow_keyboard_injection)
-        self._cb_keyboard_injection.toggled.connect(self.value_changed.emit)
-        tier3_layout.addWidget(self._cb_keyboard_injection)
-        self._cb_window_management = QCheckBox("Allow window management")
-        self._cb_window_management.setChecked(allow_window_management)
-        self._cb_window_management.toggled.connect(self.value_changed.emit)
-        tier3_layout.addWidget(self._cb_window_management)
-        for cb, tip in (
-            (self._cb_clipboard_hijacking, "Let MCP tools overwrite the clipboard."),
-            (self._cb_mouse_interference, "Let MCP tools move/click the mouse."),
-            (self._cb_keyboard_injection, "Let MCP tools type keystrokes."),
-            (self._cb_window_management, "Let MCP tools move/resize/focus windows."),
-        ):
-            cb.setToolTip(tip)
-        tab3_layout.addWidget(tier3)
+        tier_dangerous = QGroupBox("Tier 3: Dangerous Actions (High Risk - EXPERIMENTAL)")
+        tier_dangerous.setStyleSheet(f"QGroupBox {{ color: {DANGER_COLOR}; font-weight: bold; }}")
+        tier_dangerous_layout = QVBoxLayout(tier_dangerous)
+        self._cb_allow_dangerous = QCheckBox("Allow dangerous actions")
+        self._cb_allow_dangerous.setChecked(allow_dangerous)
+        self._cb_allow_dangerous.setToolTip("Allow clipboard access, screen capture, keyboard injection, process termination, window management, and registry writes.")
+        self._cb_allow_dangerous.toggled.connect(self.value_changed.emit)
+        tier_dangerous_layout.addWidget(self._cb_allow_dangerous)
+        tab3_layout.addWidget(tier_dangerous)
 
         tab3_layout.addStretch()
         self._tabs.addTab(tab3, "Capabilities")
@@ -533,14 +493,8 @@ class SettingsDialog(QDialog):
             "tts_volume": self._volume_slider.value() / 100.0,
             "tts_voice_id": voice_data if voice_data else None,
             "chattiness": self._chattiness_slider.value() / 10.0,
-            "allow_intrusive_animations": self._cb_intrusive_animations.isChecked(),
-            "allow_audio_disruptions": self._cb_audio_disruptions.isChecked(),
-            "allow_browser_redirection": self._cb_browser_redirection.isChecked(),
-            "allow_clipboard_hijacking": self._cb_clipboard_hijacking.isChecked(),
-            "allow_mouse_interference": self._cb_mouse_interference.isChecked(),
-            "allow_keyboard_injection": self._cb_keyboard_injection.isChecked(),
-            "allow_window_management": self._cb_window_management.isChecked(),
-            "allow_log_level_change": self._cb_log_level_change.isChecked(),
+            "allow_elevated": self._cb_allow_elevated.isChecked(),
+            "allow_dangerous": self._cb_allow_dangerous.isChecked(),
             **{key: checkbox.isChecked() for key, checkbox in self._feature_checkboxes.items()},
             "LLM_PROVIDER": self._provider_combo.currentData(),
             "OLLAMA_URL": self._ollama_url_edit.text(),

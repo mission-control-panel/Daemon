@@ -32,15 +32,8 @@
     "pitch": 1.15
   },
   "consent": {
-    "allow_intrusive_animations": true,
-    "allow_audio_disruptions": false,
-    "allow_browser_redirection": false,
-    "allow_clipboard_hijacking": false,
-    "allow_mouse_interference": false,
-    "allow_window_management": false,
-    "allow_keyboard_injection": false,
-    "allow_log_level_change": false,
-    "allow_memory_read": false
+    "allow_elevated": false,
+    "allow_dangerous": false
   },
   "features": {
     "pet_interaction": true,

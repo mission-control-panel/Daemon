@@ -18,19 +18,32 @@ def _make_buffer():
     return TypingBuffer()
 
 
-def _flush_events(qapp, ms: float = 100.0):
-    """Pump a bounded nested event loop so the 50ms debounce timer fires.
+def _flush_events(qapp, buf, expected: int, deadline_ms: float = 2000.0):
+    """Pump a bounded nested loop until `buf.text_updated` has fired `expected`
+    times (or the deadline).
 
-    Manual processEvents() loops do not reliably wake due timers (Qt posts
-    timer wakeups to a running QEventLoop), which made emission-count
-    asserts flake. A nested exec() guarantees the timer is delivered.
+    Waiting on the actual signal is deterministic: a fixed 100ms stop window
+    could lose to a load-delayed 50ms debounce timer under full-suite load,
+    which flaked the emission-count asserts. A nested exec() is still required
+    (manual processEvents() loops do not reliably wake due timers — Qt posts
+    timer wakeups to a running QEventLoop).
     """
     loop = QEventLoop()
+    count = [0]
+
+    def _on_signal():
+        count[0] += 1
+        if count[0] >= expected:
+            loop.quit()
+
+    buf.text_updated.connect(_on_signal)
     stopper = QTimer()
     stopper.setSingleShot(True)
     stopper.timeout.connect(loop.quit)
-    stopper.start(int(ms))
+    stopper.start(int(deadline_ms))
     loop.exec()
+    stopper.timeout.disconnect()
+    buf.text_updated.disconnect(_on_signal)
 
 
 class TestTypingBuffer:
@@ -51,7 +64,7 @@ class TestTypingBuffer:
         # No instant emissions — debounce timer hasn't fired yet
         assert len(emitted) == 0
         # After timer fires, exactly 1 emission for the burst
-        _flush_events(qapp)
+        _flush_events(qapp, buf, 1)
         assert len(emitted) == 1
 
     def test_backspace_pops_last_char_and_emits_signal(self, qapp):
@@ -62,7 +75,7 @@ class TestTypingBuffer:
         buf.text_updated.connect(lambda: emitted.append(None))
         buf._on_press(Key.backspace)
         assert list(buf._buffer) == ['a']
-        _flush_events(qapp)
+        _flush_events(qapp, buf, 1)
         assert len(emitted) == 1
 
     def test_backspace_on_empty_does_not_error(self, qapp):
@@ -78,7 +91,7 @@ class TestTypingBuffer:
         buf._on_press(Key.enter)
         buf._on_press(KeyCode.from_char('b'))
         assert list(buf._buffer) == ['a', '\n', 'b']
-        _flush_events(qapp)
+        _flush_events(qapp, buf, 1)
         # All three keys coalesce into one burst emission
         assert len(emitted) == 1
 
@@ -88,7 +101,7 @@ class TestTypingBuffer:
         buf.text_updated.connect(lambda: emitted.append(None))
         buf._on_press(Key.tab)
         assert list(buf._buffer) == ['\t']
-        _flush_events(qapp)
+        _flush_events(qapp, buf, 1)
         assert len(emitted) == 1
 
     def test_space_appends_space_and_debounce_emits(self, qapp):
@@ -99,7 +112,7 @@ class TestTypingBuffer:
         buf._on_press(Key.space)
         buf._on_press(KeyCode.from_char('b'))
         assert list(buf._buffer) == ['a', ' ', 'b']
-        _flush_events(qapp)
+        _flush_events(qapp, buf, 1)
         # Burst of 3 keys → 1 emission
         assert len(emitted) == 1
 
